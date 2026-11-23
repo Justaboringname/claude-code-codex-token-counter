@@ -1,12 +1,29 @@
-# Token Counter
+<div align="center">
 
-[English](README.md) | **简体中文**
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.svg">
+  <img src="assets/hero-light.svg" width="100%" alt="Token Counter，一个 macOS 菜单栏 app。Claude Code 和 Codex 并排显示：按模型算的花费、14 天走势图、官方的 5 小时和每周限额。示意图：Claude Code 和 Codex 的日志汇入同一个弹窗，弹窗里每家各有一条花费走势和两条限额进度条。">
+</picture>
+
+<br>
+
+![Platform: macOS](https://img.shields.io/badge/platform-macOS-788c5d?style=flat-square)
+![Tauri 2](https://img.shields.io/badge/Tauri-2-788c5d?style=flat-square)
+![Claude Code + Codex](https://img.shields.io/badge/Claude%20Code%20%2B%20Codex-token%20counter-d97757?style=flat-square)
+
+[English](README.md) · **简体中文**
+
+**Claude Code 和 Codex 并排显示：按模型算花费、14 天走势、官方 5 小时和每周限额。**
+
+</div>
 
 https://github.com/user-attachments/assets/081f429b-0f37-4331-abba-3be8cead6b33
 
 最后更新：2026-11-10
 
-一个 macOS 菜单栏弹窗 app，显示 **Claude Code** 和 **OpenAI Codex** 用了多少 token、按标准 API 价格折算值多少钱，以及两家官方的 5 小时 / 每周用量限额。token 和花费的历史来自本地 JSONL；Claude 官方限额那一行会向 Anthropic 发一次请求，Claude Code 的登录凭证过期时，会在钥匙串里把它刷新。ChatGPT 订阅的用量受套餐限额和 credits 约束，并不是按这里显示的美元估算直接计费。
+一个 macOS 菜单栏弹窗 app，显示 **Claude Code** 和 **OpenAI Codex** 用了多少 token、按标准 API 价格折算值多少钱，以及两家官方的 5 小时 / 每周用量限额。
+
+token 和花费的历史来自本地 JSONL。Claude 官方限额那一行会向 Anthropic 发一次请求，Claude Code 的登录凭证过期时，会在钥匙串里把它刷新。ChatGPT 订阅的用量受套餐限额和 credits 约束，并不是按这里显示的美元估算直接计费。
 
 Claude 的模型用暖色的**橙色**色阶，Codex/GPT 的模型用冷色的**蓝色**色阶。
 
@@ -21,21 +38,29 @@ Claude Fable 5.2 发布之后，它多了两样东西：
 
 ## 功能
 
-- **两家并排，一个计数器**：Claude Code 和 Codex 放在一起，按模型的进度条、双线走势图（橙色是 Claude，蓝色是 Codex）、合并的工具网格
-- **按时间范围看花费**：Session / Today / Week / Month / All-time（Session 指两家里最近活跃的那个会话）
-- **按模型汇总**：当前和历史的模型 ID 都有明确的 2026 年价格（GPT-5.6 的 Sol/Terra/Luna、GPT-5.4 的 Pro/mini/nano 各档分开计）；缓存命中的输入和未缓存的输入分开计价
-- **Claude 官方限额**：来自 Anthropic `/api/oauth/usage` 的真实 5 小时和每周使用率，缓存 60 秒，请求失败时显示上一次成功的结果
-- **Chat、Cowork 和 Claude Duet 的估算**：这三个产品不留本地日志，所以 Week、Month 和 All-time 用官方的每周用量占比（`seven_day_breakdown`）对照当周 Claude Code 的花费来估算；app 没读到过的那一周不计入
-- **Codex 官方限额**：5 小时和每周的 `used_percent`，直接取自 CLI 自己的限额数据（不是估算）
-- **最常用的工具调用**网格（Read、Edit、Bash、Grep……以及 Codex 的 Shell、Apply Patch、Plan），带调用次数
-- **14 天走势图**：每天的花费，以及和昨天相比的变化
-- **自动刷新**：监听 `~/.claude/projects/` 和 `~/.codex/{sessions,archived_sessions}/`，有新事件就立刻更新；另有 15 秒一次的轮询兜底
-- **原生液态玻璃**：用 macOS 的 `NSVisualEffectView`，没有 CSS backdrop-filter 的闪烁
-- **深色模式**：和原生窗口外观同步（跟随系统，或手动指定）
-- **窗口高度随内容变化**：`ResizeObserver` + `setSize`
-- 可以从顶栏**拖动**，从任意边**调整大小**
-- **云端同步 + 手机网页 app**（可选）：一台主 Mac 上传端到端加密的快照，其他 Mac 和 iPhone 主屏幕上的网页 app 显示同样的数字，见 [docs/SYNC.md](docs/SYNC.md)
-- **原生 Liquid Glass 应用图标**（Icon Composer 的 `.icon`，在 macOS 26+ 上自动适配浅色 / 深色 / 透明 / 着色）
+### 用量和花费
+
+- **两家并排，一个计数器**：Claude Code 和 Codex 放在一起，按模型的进度条、双线走势图（橙色是 Claude，蓝色是 Codex）、合并的工具网格。
+- **按时间范围看花费**：Session / Today / Week / Month / All-time（Session 指两家里最近活跃的那个会话）。
+- **按模型汇总**：当前和历史的模型 ID 都有明确的 2026 年价格（GPT-5.6 的 Sol/Terra/Luna、GPT-5.4 的 Pro/mini/nano 各档分开计）；缓存命中的输入和未缓存的输入分开计价。
+- **Chat、Cowork 和 Claude Duet 的估算**：这三个产品不留本地日志，所以 Week、Month 和 All-time 用官方的每周用量占比（`seven_day_breakdown`）对照当周 Claude Code 的花费来估算；app 没读到过的那一周不计入。
+- **最常用的工具调用**网格（Read、Edit、Bash、Grep……以及 Codex 的 Shell、Apply Patch、Plan），带调用次数。
+- **14 天走势图**：每天的花费，以及和昨天相比的变化。
+
+### 官方限额
+
+- **Claude 官方限额**：来自 Anthropic `/api/oauth/usage` 的真实 5 小时和每周使用率，缓存 60 秒，请求失败时显示上一次成功的结果。
+- **Codex 官方限额**：5 小时和每周的 `used_percent`，直接取自 CLI 自己的限额数据（不是估算）。
+
+### App 本身
+
+- **自动刷新**：监听 `~/.claude/projects/` 和 `~/.codex/{sessions,archived_sessions}/`，有新事件就立刻更新；另有 15 秒一次的轮询兜底。
+- **原生液态玻璃**：用 macOS 的 `NSVisualEffectView`，没有 CSS backdrop-filter 的闪烁。
+- **深色模式**：和原生窗口外观同步（跟随系统，或手动指定）。
+- **窗口高度随内容变化**：`ResizeObserver` + `setSize`。
+- 可以从顶栏**拖动**，从任意边**调整大小**。
+- **原生 Liquid Glass 应用图标**（Icon Composer 的 `.icon`，在 macOS 26+ 上自动适配浅色 / 深色 / 透明 / 着色）。
+- **云端同步 + 手机网页 app**（可选）：一台主 Mac 上传端到端加密的快照，其他 Mac 和 iPhone 主屏幕上的网页 app 显示同样的数字，见 [docs/SYNC.md](docs/SYNC.md)。
 
 ## 构建
 
@@ -52,7 +77,18 @@ pnpm tauri dev
 
 ## 云端同步和手机网页 app
 
-默认关闭。从标题栏的云朵按钮打开：选一台负责上传的 Mac，在其他设备上粘贴同一个配对码，再把网页 app 添加到手机主屏幕。服务器（一个你自己的 Supabase 项目）只保存 AES-256-GCM 密文，密钥不会离开你的设备。设置步骤、隐私模型和协议见 [docs/SYNC.md](docs/SYNC.md)。
+默认关闭。从标题栏的云朵按钮打开：
+
+1. 选一台负责上传的 Mac。
+2. 在其他设备上粘贴同一个配对码。
+3. 把网页 app 添加到手机主屏幕。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sync-dark.svg">
+  <img src="assets/sync-light.svg" width="100%" alt="云端同步：主 Mac（This Mac uploads）把 AES-256-GCM 加密的快照发到 Supabase，服务器只保存密文。其他 Mac、手机网页 app 和 iPhone app 读取它。密钥不会离开你的设备。">
+</picture>
+
+服务器（一个你自己的 Supabase 项目）只保存 AES-256-GCM 密文，密钥不会离开你的设备。设置步骤、隐私模型和协议见 [docs/SYNC.md](docs/SYNC.md)。
 
 ```bash
 npm run build:web                 # 手机网页 app -> dist-web/
@@ -63,14 +99,25 @@ node scripts/sync-selftest.mjs    # 协议测试向量 + Rust/TS 互通检查
 
 ## 技术栈
 
-- **外壳**：Tauri 2（Rust + WKWebView）
-- **前端**：React 18 + TypeScript + Vite（内联样式，没有 CSS 框架）
-- **玻璃**：`window-vibrancy` crate，`NSVisualEffectMaterial::HudWindow` + `NSVisualEffectState::Active`（窗口失去焦点时仍保持激活）
-- **文件监听**：`notify` + `notify-debouncer-full`（对 `~/.claude/projects/` 和 `~/.codex/{sessions,archived_sessions}/` 做 500ms 防抖）
-- **Claude 限额**：用 `security` 读钥匙串，用 `reqwest`/rustls 请求 Anthropic；遇到 401 时按 Claude Code 自己的方式刷新 OAuth token 并写回（见下文）
-- **拖动区域**：Tauri 的 `data-tauri-drag-region` 属性。WKWebView 不认 Electron 的 `-webkit-app-region` CSS
+| 部分 | 用的是 |
+|:--|:--|
+| **外壳** | Tauri 2（Rust + WKWebView） |
+| **前端** | React 18 + TypeScript + Vite（内联样式，没有 CSS 框架） |
+| **玻璃** | `window-vibrancy` crate，`NSVisualEffectMaterial::HudWindow` + `NSVisualEffectState::Active`（窗口失去焦点时仍保持激活） |
+| **文件监听** | `notify` + `notify-debouncer-full`（对 `~/.claude/projects/` 和 `~/.codex/{sessions,archived_sessions}/` 做 500ms 防抖） |
+| **Claude 限额** | 用 `security` 读钥匙串，用 `reqwest`/rustls 请求 Anthropic；遇到 401 时按 Claude Code 自己的方式刷新 OAuth token 并写回（见下文） |
+| **拖动区域** | Tauri 的 `data-tauri-drag-region` 属性。WKWebView 不认 Electron 的 `-webkit-app-region` CSS |
 
 ## 数据源里的坑
+
+token 和花费来自本地日志，两家的官方限额各读各的接口。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sources-dark.svg">
+  <img src="assets/sources-light.svg" width="100%" alt="数字从哪来。Claude Code 日志（~/.claude/projects/）和 Codex rollout（~/.codex/）按每次 API 响应去重、计价，再按模型和时间范围显示 token 和花费。钥匙串条目 Claude Code-credentials 里的 Claude Code token 发给 Anthropic 的 /api/oauth/usage，得到 Claude 限额，遇到 401 时刷新并写回。~/.codex/auth.json 里的 ChatGPT token 发给 ChatGPT 的 /wham/usage，得到 Codex 限额，只读。">
+</picture>
+
+### Claude Code 日志
 
 如果你想做类似的东西，JSONL 事件里有几个坑值得知道：
 
@@ -81,7 +128,16 @@ node scripts/sync-selftest.mjs    # 协议测试向量 + Rust/TS 互通检查
 - `isSidechain: true` 标记的是 subagent 调用（一般占事件的约 12%）。目前的代码把它们计入总数，和 ccusage 一致。
 - `message.model == "<synthetic>"` 的事件整条跳过。
 
-Claude 的官方限额和 token 统计是两回事。它读钥匙串里的 `Claude Code-credentials` 条目，用和 Claude Usage Monitor 相同的请求头调用 Anthropic 的私有接口 `/api/oauth/usage`。access token 只发给 Anthropic。在 Claude 桌面 app 里运行的 Claude Code 从不刷新这个钥匙串条目，所以遇到 401 时 Token Counter 会自己刷新：发出和 Claude Code 一样的请求，持有 Claude Code 的凭证写入锁，并且只有当条目里仍是它用掉的那个 refresh token 时才把新 token 写回（其他字段原样保留）。如果终端或 headless 的 Claude Code 会话在最近 2 分钟内写过 transcript，它就不动手，因为那个进程会自己刷新。无法刷新时（已登出、被推迟），这一行把上一次成功的结果显示为过期数据。
+### Claude 限额那一行
+
+Claude 的官方限额和 token 统计是两回事。
+
+- **读什么**：钥匙串里的 `Claude Code-credentials` 条目，再用和 Claude Usage Monitor 相同的请求头调用 Anthropic 的私有接口 `/api/oauth/usage`。access token 只发给 Anthropic。
+- **刷新**：在 Claude 桌面 app 里运行的 Claude Code 从不刷新这个钥匙串条目，所以遇到 401 时 Token Counter 会自己刷新：发出和 Claude Code 一样的请求，持有 Claude Code 的凭证写入锁，并且只有当条目里仍是它用掉的那个 refresh token 时才把新 token 写回（其他字段原样保留）。
+- **让路**：如果终端或 headless 的 Claude Code 会话在最近 2 分钟内写过 transcript，它就不动手，因为那个进程会自己刷新。
+- **无法刷新时**（已登出、被推迟）：这一行把上一次成功的结果显示为过期数据。
+
+### Codex rollout
 
 Codex 的 rollout 文件在 `$CODEX_HOME`（默认 `~/.codex`）下的 `sessions/YYYY/MM/DD/` **以及**平铺的 `archived_sessions/`（归档操作会把线程移到这里），文件名是 `rollout-*.jsonl`，或者在 Codex 把闲置 7 天的文件压缩之后是 `rollout-*.jsonl.zst`。它们有自己的坑：
 
@@ -96,7 +152,11 @@ Codex 的 rollout 文件在 `$CODEX_HOME`（默认 `~/.codex`）下的 `sessions
 
 ## 为什么用原生毛玻璃，而不是 CSS 玻璃
 
-早期版本按设计稿用了叠加的 `backdrop-filter` + `mix-blend-mode`。在 macOS 上，窗口获得焦点时会稳定出现约 1 秒的色偏（WKWebView 在成为和失去关键窗口时会重新采样背景、重新合成混合模式）。怎么调 CSS 都修不好：透明度、`will-change`、`contain: paint`、提升到 GPU、降低滤镜复杂度都试过。把玻璃改成通过 `window-vibrancy` 使用 `NSVisualEffectView` 之后，闪烁完全消失，因为玻璃是在 AppKit 层合成的，不在 WKWebView 里。装饰层（色调、高光、光泽）仍然用 CSS 叠在上面。
+早期版本按设计稿用了叠加的 `backdrop-filter` + `mix-blend-mode`。在 macOS 上，窗口获得焦点时会稳定出现约 1 秒的色偏（WKWebView 在成为和失去关键窗口时会重新采样背景、重新合成混合模式）。
+
+怎么调 CSS 都修不好：透明度、`will-change`、`contain: paint`、提升到 GPU、降低滤镜复杂度都试过。
+
+把玻璃改成通过 `window-vibrancy` 使用 `NSVisualEffectView` 之后，闪烁完全消失，因为玻璃是在 AppKit 层合成的，不在 WKWebView 里。装饰层（色调、高光、光泽）仍然用 CSS 叠在上面。
 
 ## 许可证
 

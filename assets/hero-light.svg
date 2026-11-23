@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="t">
+<title id="t">Token Counter: Claude Code logs (~/.claude) and Codex logs (~/.codex) feed one menu-bar popover with a 14-day spend sparkline for each provider and official 5-hour and weekly limit meters for both.</title>
+<style>
+.sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.tx { fill: #1f1e1c; }
+.mu { fill: #6f6d66; }
+.clay { fill: #b3532f; }
+.sage { fill: #5f7347; }
+.blue { fill: #3b6a99; }
+.eyebrow { font-size: 22px; letter-spacing: 4px; }
+.title { font-weight: 700; letter-spacing: -1.5px; }
+.tag { font-size: 28px; }
+.node { font-size: 24px; font-weight: 600; }
+.sub { font-size: 22px; }
+.cap { font-size: 22px; }
+.small { font-size: 20px; }
+.num { font-variant-numeric: tabular-nums; }
+</style>
+<rect x="0.5" y="0.5" width="1279" height="419" rx="20" fill="#faf9f5" stroke="#e6e3d9" stroke-width="1"/>
+<text class="mono eyebrow mu" x="72" y="104">MACOS MENU-BAR APP</text>
+<text class="sans title tx" x="68" y="190" style="font-size:76px">Token Counter</text>
+<text class="sans tag mu" x="72" y="250">Claude Code + Codex, side by side.</text>
+<text class="sans tag mu" x="72" y="290">Per-model cost, 14-day sparkline.</text>
+<text class="sans tag mu" x="72" y="330">Official 5-hour and weekly limits.</text>
+<g fill="none" stroke="#c4bfb2" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M888 134 H910 C939.0 134 939.0 210.0 968 210.0"/>
+<path d="M888 286 H910 C939.0 286 939.0 210.0 968 210.0"/>
+</g>
+<rect x="668" y="84.0" width="220" height="100" rx="14" fill="#ffffff" stroke="#dedacf" stroke-width="1.5"/>
+<circle cx="690" cy="119.0" r="5" fill="#b3532f"/>
+<text class="sans node tx" x="704" y="127.0">Claude Code</text>
+<text class="mono sub mu" x="704" y="159.0">~/.claude</text>
+<rect x="668" y="236.0" width="220" height="100" rx="14" fill="#ffffff" stroke="#dedacf" stroke-width="1.5"/>
+<circle cx="690" cy="271.0" r="5" fill="#3b6a99"/>
+<text class="sans node tx" x="704" y="279.0">Codex</text>
+<text class="mono sub mu" x="704" y="311.0">~/.codex</text>
+<rect x="968" y="64" width="240" height="292" rx="18" fill="#ffffff" stroke="#dedacf" stroke-width="1.5"/>
+<text class="mono small mu" x="992" y="106">14-day spend</text>
+<line x1="992" y1="204.5" x2="1184" y2="204.5" stroke="#ebe8df" stroke-width="1.5"/>
+<path d="M992.0 191.9 C994.4 191.6 1001.5 191.0 1006.3 190.1 C1011.1 189.1 1015.8 187.2 1020.6 186.3 C1025.4 185.5 1030.2 185.1 1034.9 185.1 C1039.7 185.1 1044.5 186.6 1049.2 186.3 C1054.0 186.1 1058.8 184.8 1063.5 183.9 C1068.3 182.9 1073.1 181.1 1077.8 180.8 C1082.6 180.4 1087.4 182.1 1092.2 182.0 C1096.9 181.9 1101.7 181.0 1106.5 180.1 C1111.2 179.3 1116.0 177.3 1120.8 177.0 C1125.5 176.7 1130.3 178.6 1135.1 178.3 C1139.8 178.0 1144.6 176.2 1149.4 175.2 C1154.2 174.1 1158.9 173.0 1163.7 172.1 C1168.5 171.1 1175.6 170.0 1178.0 169.6" fill="none" stroke="#3b6a99" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1178.0" cy="169.6" r="5" fill="#3b6a99" stroke="#ffffff" stroke-width="2"/>
+<path d="M992.0 180.1 C994.4 179.5 1001.5 178.0 1006.3 176.4 C1011.1 174.9 1015.8 172.1 1020.6 170.8 C1025.4 169.6 1030.2 169.0 1034.9 169.0 C1039.7 169.0 1044.5 171.4 1049.2 170.8 C1054.0 170.2 1058.8 167.3 1063.5 165.2 C1068.3 163.2 1073.1 159.9 1077.8 158.4 C1082.6 157.0 1087.4 156.6 1092.2 156.6 C1096.9 156.6 1101.7 159.0 1106.5 158.4 C1111.2 157.8 1116.0 154.9 1120.8 152.8 C1125.5 150.8 1130.3 147.4 1135.1 146.0 C1139.8 144.6 1144.6 145.3 1149.4 144.1 C1154.2 143.0 1158.9 141.1 1163.7 139.2 C1168.5 137.2 1175.6 133.5 1178.0 132.3" fill="none" stroke="#b3532f" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1178.0" cy="132.3" r="5" fill="#b3532f" stroke="#ffffff" stroke-width="2"/>
+<text class="mono small mu" x="992" y="263">5h</text>
+<rect x="1056" y="246" width="128" height="8" rx="4.0" fill="#ebe8df"/>
+<rect x="1056" y="246" width="79.4" height="8" rx="4.0" fill="#b3532f"/>
+<rect x="1056" y="262" width="128" height="8" rx="4.0" fill="#ebe8df"/>
+<rect x="1056" y="262" width="43.5" height="8" rx="4.0" fill="#3b6a99"/>
+<text class="mono small mu" x="992" y="317">week</text>
+<rect x="1056" y="300" width="128" height="8" rx="4.0" fill="#ebe8df"/>
+<rect x="1056" y="300" width="56.3" height="8" rx="4.0" fill="#b3532f"/>
+<rect x="1056" y="316" width="128" height="8" rx="4.0" fill="#ebe8df"/>
+<rect x="1056" y="316" width="28.2" height="8" rx="4.0" fill="#3b6a99"/>
+</svg>
