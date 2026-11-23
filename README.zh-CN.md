@@ -102,7 +102,7 @@ node scripts/sync-selftest.mjs    # 协议测试向量 + Rust/TS 互通检查
 | 部分 | 用的是 |
 |:--|:--|
 | **外壳** | Tauri 2（Rust + WKWebView） |
-| **前端** | React 18 + TypeScript + Vite（内联样式，没有 CSS 框架） |
+| **前端** | React 19 + TypeScript + Vite（内联样式，没有 CSS 框架） |
 | **玻璃** | `window-vibrancy` crate，`NSVisualEffectMaterial::HudWindow` + `NSVisualEffectState::Active`（窗口失去焦点时仍保持激活） |
 | **文件监听** | `notify` + `notify-debouncer-full`（对 `~/.claude/projects/` 和 `~/.codex/{sessions,archived_sessions}/` 做 500ms 防抖） |
 | **Claude 限额** | 用 `security` 读钥匙串，用 `reqwest`/rustls 请求 Anthropic；遇到 401 时按 Claude Code 自己的方式刷新 OAuth token 并写回（见下文） |
@@ -160,7 +160,7 @@ Codex 的 rollout 文件在 `$CODEX_HOME`（默认 `~/.codex`）下的 `sessions
 
 ## 许可证
 
-MIT
+[MIT](LICENSE)
 
 ---
 

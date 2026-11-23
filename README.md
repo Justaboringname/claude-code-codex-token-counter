@@ -100,7 +100,7 @@ There is also a native iPhone app with Home-screen and Lock-Screen widgets in [`
 | Part | What it uses |
 |:--|:--|
 | **Shell** | Tauri 2 (Rust + WKWebView) |
-| **Frontend** | React 18 + TypeScript + Vite (inline styles, no CSS framework) |
+| **Frontend** | React 19 + TypeScript + Vite (inline styles, no CSS framework) |
 | **Glass** | `window-vibrancy` crate with `NSVisualEffectMaterial::HudWindow` + `NSVisualEffectState::Active` (stays active when window loses focus) |
 | **File watcher** | `notify` + `notify-debouncer-full` (500ms debounce on `~/.claude/projects/` and `~/.codex/{sessions,archived_sessions}/`) |
 | **Claude limits** | Keychain read via `security` + `reqwest`/rustls request to Anthropic; on a 401 the OAuth token is refreshed and written back the way Claude Code does it (see below) |
@@ -158,7 +158,7 @@ Moving the glass to `NSVisualEffectView` via `window-vibrancy` eliminated the fl
 
 ## License
 
-MIT
+[MIT](LICENSE)
 
 ---
 
