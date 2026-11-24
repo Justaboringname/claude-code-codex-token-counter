@@ -11,6 +11,10 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 window_h="${TC_RENEW_WINDOW_H:-12}"
 app="build/dd-device/Build/Products/Debug-iphoneos/Tokens.app"
 state="build/renew-state"   # "<expiry epoch>" of a profile a rebuild did not extend
+# "<expiry epoch>" of the profile now on the phone, written only after an install succeeded.
+# The built app is not the phone: a build that signs fine and then fails to install leaves a
+# fresh profile in build/, and judging by that would stop every retry until it neared expiry.
+installed="build/installed-expiry"
 say() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*"; }
 notify() { osascript -e "display notification \"$1\" with title \"Tokens (iPhone)\"" >/dev/null 2>&1 || true; }
 
@@ -27,7 +31,8 @@ expiry() {
 }
 
 now="$(date +%s)"
-before="$(expiry)"
+before="$(cat "$installed" 2>/dev/null)"
+[[ "$before" =~ ^[0-9]+$ ]] || before=0   # unknown: install now
 if [ "${1:-}" != "--force" ] && [ "$before" -gt 0 ]; then
   [ $((before - now)) -gt $((window_h * 3600)) ] && exit 0
   # A rebuild inside the window did not get a newer profile: wait for this one to run out.
@@ -71,8 +76,12 @@ out="$(cat "$outf")"
 
 if [ "$rc" -eq 0 ]; then
   after="$(expiry)"
+  [ "$after" -gt 0 ] && echo "$after" >"$installed"
   until="$(date -r "$after" '+%b %-d %H:%M')"
-  if [ "$after" -gt "$before" ]; then
+  if [ "$before" -eq 0 ]; then
+    rm -f "$state"
+    say "installed: good until $until"
+  elif [ "$after" -gt "$before" ]; then
     rm -f "$state"
     say "renewed: good until $until"
     notify "Renewed, good until $until."
