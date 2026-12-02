@@ -2061,6 +2061,7 @@ mod tests {
                 share("claude_duet", 4.0),
                 share("claude_chat", chat_pct),
             ],
+            meters: None,
         });
         s
     }

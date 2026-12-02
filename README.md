@@ -41,7 +41,7 @@ After Claude Fable 5.2 came out, it grew in two ways:
 - **Two providers, one counter**: Claude Code + Codex side by side — per-model bars, dual sparkline (orange = Claude, blue = Codex), merged tool grid.
 - **Cost breakdown by range**: Session / Today / Week / Month / All-time (Session = most recently active session across either provider).
 - **Per-model totals** with explicit 2026 pricing for current and historical model IDs (including distinct GPT-5.6 Sol/Terra/Luna and GPT-5.4 Pro/mini/nano tiers); cached input is priced separately from uncached input.
-- **Chat, Cowork and Claude Duet estimates**: these leave no local logs, so Week, Month and All-time price them from the official weekly usage split (`seven_day_breakdown`) against Claude Code's spend that week; a week the app never read adds nothing.
+- **Chat, Cowork and Claude Duet, inside the model rows**: these leave no local logs, so Week, Month and All-time price them from the official weekly usage split (`seven_day_breakdown`) against Claude Code's spend that week, and add that to the model rows instead of showing rows of their own. Where the week's weekly and Fable-tier meters were read, their share is split between the Fable tier (Fable, Mythos) and Opus by those meters; otherwise it follows Claude Code's own model mix. A week the app never read adds nothing.
 - **Top tool calls** grid (Read, Edit, Bash, Grep… plus Codex's Shell, Apply Patch, Plan) with call counts.
 - **14-day sparkline** of daily spend with delta vs yesterday.
 

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use crate::claude_limits::{ProductShare, WeekBreakdown};
+use crate::claude_limits::{ProductShare, WeekBreakdown, WeekMeters};
 use crate::prices::PriceTable;
 
 #[derive(Debug, Deserialize)]
@@ -1357,22 +1357,55 @@ fn persist_and_cumulative(live: &DailyStore, exec_sources: Option<&str>) -> Opti
 //
 // Chats, Cowork and Claude Duet use the same limits as Claude Code but leave no
 // transcript on this Mac, so their tokens are unknown. The official weekly
-// breakdown gives each product's percentage of the week, which prices them
-// against the Claude Code spend of that week:
+// breakdown gives each product's percentage of the week. Since 2026-12-02 their
+// spend is folded into the Claude model rows (no rows of their own), so a
+// model's row is what the whole subscription spent on it:
 //
-//   product $ = Claude Code $ × product % / Claude Code %
+//   other $ = Claude Code $ × (100 − Claude Code %) / Claude Code %
 //
-// Both percentages are whole numbers: a 2% row is ±25%. The ratio needs one
-// reading per week. A week the app never read officially adds nothing.
+// spread over the models in Claude Code's own mix. When the week's meters were
+// read (weekly %, and the Fable-tier usage as a % of the week), the other
+// products' quota is split by tier instead: the tier's share of the week, less
+// what Claude Code's scoped models used, is theirs on the scoped model; the
+// rest of their quota went to the unscoped ones (Opus). A scoped API $ costs
+// SCOPED_QUOTA_PER_DOLLAR times the quota of an unscoped one, so this split
+// moves dollars, not just labels. Shares are whole numbers: a 2% row is ±25%.
+// A week the app never read officially adds nothing.
+
+/// Fable-tier (Fable, Mythos) API $ use this many times the weekly quota of
+/// Opus API $. Measured 2.6 on 2026-10-21 (Max: Opus $16.4 per weekly point,
+/// Fable 5.1 $6.4); the scoped half of an Ultra week holds about $800 of the
+/// tier against $2,000 of Opus for the other half, i.e. 2.5.
+const SCOPED_QUOTA_PER_DOLLAR: f64 = 2.5;
+/// Under this weekly %, whole-number shares are too coarse to split by tier.
+const MIN_WEEKLY_PCT_FOR_TIER_SPLIT: f64 = 5.0;
+
+/// Ignored real-data tests may read the price table and the week files
+/// (read-only inputs) with TC_TEST_REAL_INPUTS set; the store stays off in
+/// every test.
+fn test_reads_real_inputs() -> bool {
+    cfg!(test) && std::env::var_os("TC_TEST_REAL_INPUTS").is_some()
+}
+
+/// Models that count against the model-scoped (Fable-tier) weekly meter.
+fn is_scoped_model(m: &str) -> bool {
+    m.contains("fable") || m.contains("mythos")
+}
 
 /// Week start (RFC 3339, minute-snapped) -> the latest breakdown read for it.
 type WeekShares = BTreeMap<String, Vec<ProductShare>>;
+/// Same keys -> the latest meters read for that week.
+type WeekMetersByStart = BTreeMap<String, WeekMeters>;
 
 fn week_shares_path() -> Option<PathBuf> {
     store_path().map(|p| p.with_file_name("week_breakdowns.json"))
 }
 
-fn load_week_shares_at(p: &std::path::Path) -> WeekShares {
+fn week_meters_path() -> Option<PathBuf> {
+    store_path().map(|p| p.with_file_name("week_meters.json"))
+}
+
+fn load_json_at<T: serde::de::DeserializeOwned + Default>(p: &std::path::Path) -> T {
     std::fs::read_to_string(p)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
@@ -1380,62 +1413,284 @@ fn load_week_shares_at(p: &std::path::Path) -> WeekShares {
 }
 
 pub fn record_week_breakdown(b: &WeekBreakdown) {
-    let Some(p) = week_shares_path() else {
-        return;
-    };
     let Ok(start) = DateTime::parse_from_rfc3339(&b.window_start) else {
         return;
     };
     let start = start.with_timezone(&Utc);
     // window_started_at jitters by a second or so.
     let key = week_start_from_reset(start, start).to_rfc3339();
-    let mut weeks = load_week_shares_at(&p);
-    if weeks.get(&key) == Some(&b.rows) {
-        return;
+    if let Some(p) = week_shares_path() {
+        let mut weeks: WeekShares = load_json_at(&p);
+        if weeks.get(&key) != Some(&b.rows) {
+            weeks.insert(key.clone(), b.rows.clone());
+            if let Ok(json) = serde_json::to_string(&weeks) {
+                let _ = crate::write_atomic(&p, json.as_bytes());
+            }
+        }
     }
-    weeks.insert(key, b.rows.clone());
-    let Ok(json) = serde_json::to_string(&weeks) else {
-        return;
-    };
-    let _ = crate::write_atomic(&p, json.as_bytes());
+    if let (Some(m), Some(p)) = (b.meters, week_meters_path()) {
+        let mut weeks: WeekMetersByStart = load_json_at(&p);
+        if weeks.get(&key) != Some(&m) {
+            weeks.insert(key, m);
+            if let Ok(json) = serde_json::to_string(&weeks) {
+                let _ = crate::write_atomic(&p, json.as_bytes());
+            }
+        }
+    }
 }
 
-/// by_model id and $-per-Claude-Code-$ of each other product in one week.
-fn product_ratios(rows: &[ProductShare]) -> Vec<(String, f64)> {
+/// The other products' $ per Claude Code $ in one week, at Claude Code's mix.
+fn other_per_code(rows: &[ProductShare]) -> f64 {
     let code = rows
         .iter()
         .find(|r| r.key == "claude_code")
         .map_or(0.0, |r| r.percent);
     if code <= 0.0 {
-        return Vec::new();
+        return 0.0;
     }
     rows.iter()
         .filter(|r| r.key != "claude_code" && r.percent > 0.0)
-        .map(|r| {
-            let name = r.key.trim_start_matches("claude_").replace('_', "-");
-            (format!("claude-{name}"), r.percent / code)
-        })
-        .collect()
+        .map(|r| r.percent)
+        .sum::<f64>()
+        / code
 }
 
-/// A week start and its product ratios.
-type WeekRatios = (DateTime<Utc>, Vec<(String, f64)>);
+/// One officially read week.
+#[derive(Debug, Clone, PartialEq)]
+struct ProductWeek {
+    start: DateTime<Utc>,
+    other_per_code: f64,
+    meters: Option<WeekMeters>,
+}
 
-fn week_ratios(weeks: &WeekShares) -> Vec<WeekRatios> {
-    weeks
+fn product_weeks(shares: &WeekShares, meters: &WeekMetersByStart) -> Vec<ProductWeek> {
+    shares
         .iter()
         .filter_map(|(start, rows)| {
-            let start = DateTime::parse_from_rfc3339(start).ok()?;
-            Some((start.with_timezone(&Utc), product_ratios(rows)))
+            let other_per_code = other_per_code(rows);
+            (other_per_code > 0.0).then_some(())?;
+            Some(ProductWeek {
+                start: DateTime::parse_from_rfc3339(start)
+                    .ok()?
+                    .with_timezone(&Utc),
+                other_per_code,
+                meters: meters.get(start).copied(),
+            })
         })
         .collect()
 }
 
-fn ratios_at(weeks: &[WeekRatios], t: DateTime<Utc>) -> &[(String, f64)] {
-    weeks
+fn load_product_weeks() -> Vec<ProductWeek> {
+    match (week_shares_path(), week_meters_path()) {
+        (Some(s), Some(m)) => product_weeks(&load_json_at(&s), &load_json_at(&m)),
+        _ => Vec::new(),
+    }
+}
+
+/// Claude Code spend (incl. the output estimate) and tokens of one model, in
+/// one week or overall. Tokens in thousands, like ModelUsage.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct ModelSpend {
+    cost: f64,
+    input: f64,
+    out: f64,
+    cache_write: f64,
+    cache_write_1h: f64,
+    cache_read: f64,
+    last: Option<DateTime<Utc>>,
+}
+
+impl ModelSpend {
+    fn add_entry(&mut self, e: &Entry, cost: f64, t: DateTime<Utc>) {
+        self.cost += cost;
+        self.input += e.in_k;
+        self.out += e.out_k;
+        self.cache_write += e.cw_k;
+        self.cache_write_1h += e.cw1h_k;
+        self.cache_read += e.cr_k;
+        self.last = self.last.max(Some(t));
+    }
+
+    fn merge(&mut self, o: &ModelSpend) {
+        self.cost += o.cost;
+        self.input += o.input;
+        self.out += o.out;
+        self.cache_write += o.cache_write;
+        self.cache_write_1h += o.cache_write_1h;
+        self.cache_read += o.cache_read;
+        self.last = self.last.max(o.last);
+    }
+
+    /// This spend's token mix, sized to `cost` dollars.
+    fn sized_to(&self, cost: f64) -> ModelSpend {
+        let k = if self.cost > 0.0 {
+            cost / self.cost
+        } else {
+            0.0
+        };
+        ModelSpend {
+            cost,
+            input: self.input * k,
+            out: self.out * k,
+            cache_write: self.cache_write * k,
+            cache_write_1h: self.cache_write_1h * k,
+            cache_read: self.cache_read * k,
+            last: None,
+        }
+    }
+}
+
+/// The other products' dollars of one whole week, by model. `week` is Claude
+/// Code's spend that week; `fallback(scoped)` names a model of that tier when
+/// Claude Code used none that week.
+fn split_week(
+    week: &HashMap<String, ModelSpend>,
+    other_per_code: f64,
+    meters: Option<WeekMeters>,
+    fallback: impl Fn(bool) -> Option<String>,
+) -> Vec<(String, f64)> {
+    let code: f64 = week.values().map(|s| s.cost).sum();
+    if code <= 0.0 || other_per_code <= 0.0 {
+        return Vec::new();
+    }
+    // `usd` over the week's models (of one tier, or all), by their spend.
+    let by_mix = |usd: f64, tier: Option<bool>| -> Vec<(String, f64)> {
+        let pool: Vec<(&String, f64)> = week
+            .iter()
+            .filter(|(m, s)| s.cost > 0.0 && tier.is_none_or(|t| is_scoped_model(m) == t))
+            .map(|(m, s)| (m, s.cost))
+            .collect();
+        let sum: f64 = pool.iter().map(|(_, c)| c).sum();
+        if sum <= 0.0 {
+            return Vec::new();
+        }
+        pool.into_iter()
+            .map(|(m, c)| (m.clone(), usd * c / sum))
+            .collect()
+    };
+    let Some(m) = meters.filter(|m| m.weekly_pct >= MIN_WEEKLY_PCT_FOR_TIER_SPLIT) else {
+        return by_mix(code * other_per_code, None);
+    };
+    let k = SCOPED_QUOTA_PER_DOLLAR;
+    let code_scoped: f64 = week
         .iter()
-        .find(|(start, _)| t >= *start && t < *start + Duration::days(7))
-        .map_or(&[], |(_, ratios)| ratios.as_slice())
+        .filter(|(m, _)| is_scoped_model(m))
+        .map(|(_, s)| s.cost)
+        .sum();
+    // Quota in units of one unscoped API $.
+    let code_units = (code - code_scoped) + k * code_scoped;
+    let other_units = code_units * other_per_code;
+    let scoped_frac = (m.scoped_pct_of_weekly / m.weekly_pct).clamp(0.0, 1.0);
+    let other_scoped_units =
+        (scoped_frac * (code_units + other_units) - k * code_scoped).clamp(0.0, other_units);
+    let mut out = Vec::new();
+    let mut unplaced = 0.0;
+    for (usd, scoped) in [
+        (other_scoped_units / k, true),
+        (other_units - other_scoped_units, false),
+    ] {
+        if usd <= 0.0 {
+            continue;
+        }
+        let mix = by_mix(usd, Some(scoped));
+        if !mix.is_empty() {
+            out.extend(mix);
+        } else if let Some(id) = fallback(scoped) {
+            out.push((id, usd));
+        } else {
+            unplaced += usd;
+        }
+    }
+    if unplaced > 0.0 {
+        out.extend(by_mix(unplaced, None));
+    }
+    out
+}
+
+/// Claude Code spend per officially read week, gathered while scanning, and
+/// the other products' share folded into model rows from it.
+struct ProductSpend {
+    weeks: Vec<ProductWeek>,
+    /// Whole week, every Claude entry: the split depends on the week's totals.
+    by_week: Vec<HashMap<String, ModelSpend>>,
+    /// Claude Code $ of each week inside the selected range.
+    in_range: Vec<f64>,
+    /// Every Claude entry, any time: token mix and fallback models.
+    overall: HashMap<String, ModelSpend>,
+}
+
+impl ProductSpend {
+    fn new(weeks: Vec<ProductWeek>) -> Self {
+        let n = weeks.len();
+        Self {
+            weeks,
+            by_week: vec![HashMap::new(); n],
+            in_range: vec![0.0; n],
+            overall: HashMap::new(),
+        }
+    }
+
+    fn add(&mut self, e: &Entry, cost: f64, in_range: bool) {
+        let (Provider::Claude, Some(t), false) = (e.provider, e.ts, self.weeks.is_empty()) else {
+            return;
+        };
+        self.overall
+            .entry(e.model.clone())
+            .or_default()
+            .add_entry(e, cost, t);
+        let Some(w) = self
+            .weeks
+            .iter()
+            .position(|w| t >= w.start && t < w.start + Duration::days(7))
+        else {
+            return;
+        };
+        self.by_week[w]
+            .entry(e.model.clone())
+            .or_default()
+            .add_entry(e, cost, t);
+        if in_range {
+            self.in_range[w] += cost;
+        }
+    }
+
+    /// Model id -> the other products' spend and estimated tokens in range.
+    /// A week partly in range (Month starting mid-week) gets its whole-week
+    /// split scaled by the in-range part of Claude Code's spend.
+    fn fold(&self) -> HashMap<String, ModelSpend> {
+        let latest = |scoped: bool| {
+            self.overall
+                .iter()
+                .filter(|(m, s)| is_scoped_model(m) == scoped && s.cost > 0.0)
+                .max_by_key(|(_, s)| s.last)
+                .map(|(m, _)| m.clone())
+        };
+        let mut out: HashMap<String, ModelSpend> = HashMap::new();
+        for (w, pw) in self.weeks.iter().enumerate() {
+            let week = &self.by_week[w];
+            let code: f64 = week.values().map(|s| s.cost).sum();
+            if code <= 0.0 || self.in_range[w] <= 0.0 {
+                continue;
+            }
+            let frac = (self.in_range[w] / code).min(1.0);
+            for (id, usd) in split_week(week, pw.other_per_code, pw.meters, latest) {
+                let usd = usd * frac;
+                let mix = week
+                    .get(&id)
+                    .filter(|s| s.cost > 0.0)
+                    .or_else(|| self.overall.get(&id).filter(|s| s.cost > 0.0));
+                let add = mix.map_or(
+                    ModelSpend {
+                        cost: usd,
+                        ..Default::default()
+                    },
+                    |m| m.sized_to(usd),
+                );
+                out.entry(id).or_default().merge(&add);
+            }
+        }
+        out
+    }
 }
 
 pub enum Range {
@@ -2397,7 +2652,7 @@ pub fn compute_usage_with_plan(range_str: &str, plan_id: &str) -> Usage {
     // One price-table snapshot for the whole scan, so a refresh landing
     // mid-scan can't price entries on two different tables. Tests never load
     // the remote table, mirroring the store skip below.
-    let price_snapshot = if cfg!(test) {
+    let price_snapshot = if cfg!(test) && !test_reads_real_inputs() {
         None
     } else {
         crate::prices::current()
@@ -2459,12 +2714,15 @@ pub fn compute_usage_with_plan(range_str: &str, plan_id: &str) -> Usage {
     let mut spark_codex: Vec<f64> = vec![0.0; spark_cfg.count];
     // Only ranges spanning weeks: a weekly percentage says nothing about a day
     // or a session. Tests stay machine-independent, like the store.
-    let product_weeks = if cfg!(test) || !matches!(range, Range::Week | Range::Month | Range::All) {
-        Vec::new()
-    } else {
-        week_shares_path().map_or_else(Vec::new, |p| week_ratios(&load_week_shares_at(&p)))
-    };
-    let mut product_cost: HashMap<String, f64> = HashMap::new();
+    let mut products = ProductSpend::new(
+        if (cfg!(test) && !test_reads_real_inputs())
+            || !matches!(range, Range::Week | Range::Month | Range::All)
+        {
+            Vec::new()
+        } else {
+            load_product_weeks()
+        },
+    );
 
     // Deduplicate exactly like ccusage, then add advisor calls and mark
     // requests whose final usage line never arrived.
@@ -2554,13 +2812,8 @@ pub fn compute_usage_with_plan(range_str: &str, plan_id: &str) -> Usage {
                 c.0 += 1;
                 c.1 += e.out_raw;
             }
-
-            if let (Provider::Claude, Some(t)) = (e.provider, e.ts) {
-                for (id, ratio) in ratios_at(&product_weeks, t) {
-                    *product_cost.entry(id.clone()).or_default() += series_cost * ratio;
-                }
-            }
         }
+        products.add(e, series_cost, in_range);
 
         if let Some(t) = e.ts {
             let local_d = t.with_timezone(&Local).date_naive();
@@ -2720,19 +2973,20 @@ pub fn compute_usage_with_plan(range_str: &str, plan_id: &str) -> Usage {
             c
         })
         .sum();
-    // Added after pricing: these rows have a cost but no tokens, and they stay
-    // out of the store so every read reflects the latest breakdown.
-    for (id, cost) in product_cost {
-        total_cost += cost;
-        total_cost_est += cost;
-        by_model.insert(
-            id,
-            ModelUsage {
-                cost: Some(cost),
-                cost_est: Some(cost),
-                ..Default::default()
-            },
-        );
+    // Chats, Cowork and Duet, folded into the model rows after pricing (their
+    // dollars come from the weekly shares, not from these tokens). Kept out of
+    // the store, so every read reflects the latest breakdown and meters.
+    for (id, add) in products.fold() {
+        total_cost += add.cost;
+        total_cost_est += add.cost;
+        let u = by_model.entry(id).or_default();
+        u.input += add.input;
+        u.out += add.out;
+        u.cache_write += add.cache_write;
+        u.cache_write_1h += add.cache_write_1h;
+        u.cache_read += add.cache_read;
+        u.cost = Some(u.cost.unwrap_or(0.0) + add.cost);
+        u.cost_est = Some(u.cost_est.unwrap_or(0.0) + add.cost);
     }
     let total_tokens: f64 = by_model
         .values()
@@ -2845,8 +3099,28 @@ mod tests {
         }
     }
 
+    fn spend(cost: f64) -> ModelSpend {
+        ModelSpend {
+            cost,
+            input: cost * 2.0,
+            out: cost,
+            cache_write: cost * 3.0,
+            cache_write_1h: 0.0,
+            cache_read: cost * 100.0,
+            last: None,
+        }
+    }
+
+    fn summed(v: Vec<(String, f64)>) -> HashMap<String, f64> {
+        let mut m = HashMap::new();
+        for (k, x) in v {
+            *m.entry(k).or_default() += x;
+        }
+        m
+    }
+
     #[test]
-    fn products_are_priced_against_claude_code() {
+    fn other_products_follow_claude_codes_mix_without_meters() {
         let share = |key: &str, percent| ProductShare {
             key: key.into(),
             percent,
@@ -2858,31 +3132,202 @@ mod tests {
             share("claude_duet", 14.0),
             share("other", 0.0),
         ];
-        let got: HashMap<String, f64> = product_ratios(&rows).into_iter().collect();
-        assert_eq!(got.len(), 3);
-        assert_eq!(got["claude-chat"] * 1125.0, 28.125);
-        assert_eq!(got["claude-cowork"] * 1125.0, 56.25);
-        assert_eq!(got["claude-duet"] * 1125.0, 196.875);
-        assert!(product_ratios(&[share("chat", 100.0)]).is_empty());
+        assert_eq!(other_per_code(&rows), 0.25);
+        assert_eq!(other_per_code(&[share("chat", 100.0)]), 0.0);
+        let week = HashMap::from([
+            ("claude-opus-5-5".to_string(), spend(100.0)),
+            ("claude-mythos-5-2".to_string(), spend(50.0)),
+        ]);
+        let got = summed(split_week(&week, 0.5, None, |_| None));
+        assert_eq!(got["claude-opus-5-5"], 50.0);
+        assert_eq!(got["claude-mythos-5-2"], 25.0);
+        // The same total as the old per-product rows: Claude Code $ × other / code.
+        assert_eq!(got.values().sum::<f64>(), 75.0);
     }
 
     #[test]
-    fn product_ratios_apply_inside_their_week_only() {
+    fn meters_split_other_products_by_tier() {
+        // Week of 2026-11-25: Claude Code 67%, Cowork 33%; weekly 94%, the
+        // Fable meter full (50 of the week).
+        let week = HashMap::from([
+            ("claude-opus-5-5".to_string(), spend(1529.71)),
+            ("claude-mythos-5-2".to_string(), spend(366.34)),
+        ]);
+        let m = WeekMeters {
+            weekly_pct: 94.0,
+            scoped_pct_of_weekly: 50.0,
+        };
+        let got = summed(split_week(&week, 33.0 / 67.0, Some(m), |_| None));
+        assert!((got["claude-mythos-5-2"] - 410.3).abs() < 0.1, "{got:?}");
+        assert!((got["claude-opus-5-5"] - 178.8).abs() < 0.1, "{got:?}");
+    }
+
+    #[test]
+    fn tier_split_clamps_to_the_other_products_quota() {
+        let week = HashMap::from([
+            ("claude-opus-5-5".to_string(), spend(1000.0)),
+            ("claude-mythos-5-2".to_string(), spend(100.0)),
+        ]);
+        // Scoped meter under Claude Code's own scoped use: theirs is all unscoped.
+        let low = WeekMeters {
+            weekly_pct: 90.0,
+            scoped_pct_of_weekly: 1.0,
+        };
+        let got = summed(split_week(&week, 0.5, Some(low), |_| None));
+        assert!(!got.contains_key("claude-mythos-5-2"));
+        assert!((got["claude-opus-5-5"] - 625.0).abs() < 1e-9); // (1000 + 2.5 × 100) × 0.5
+                                                                // The whole week scoped: all of their quota is on the scoped model.
+        let high = WeekMeters {
+            weekly_pct: 60.0,
+            scoped_pct_of_weekly: 60.0,
+        };
+        let got = summed(split_week(&week, 0.5, Some(high), |_| None));
+        assert!(!got.contains_key("claude-opus-5-5"));
+        assert!((got["claude-mythos-5-2"] - 250.0).abs() < 1e-9); // 625 / 2.5
+    }
+
+    #[test]
+    fn tier_split_uses_a_fallback_model_or_the_mix() {
+        let week = HashMap::from([("claude-opus-5-5".to_string(), spend(1000.0))]);
+        let m = WeekMeters {
+            weekly_pct: 80.0,
+            scoped_pct_of_weekly: 40.0,
+        };
+        // 1000 + 500 units; half is scoped = 750, capped at their 500 → $200.
+        let named = summed(split_week(&week, 0.5, Some(m), |scoped| {
+            scoped.then(|| "claude-mythos-5-2".to_string())
+        }));
+        assert!((named["claude-mythos-5-2"] - 200.0).abs() < 1e-9);
+        assert!(!named.contains_key("claude-opus-5-5"));
+        let unnamed = summed(split_week(&week, 0.5, Some(m), |_| None));
+        assert!((unnamed["claude-opus-5-5"] - 200.0).abs() < 1e-9);
+        // A low weekly reading keeps the mix rule.
+        let early = WeekMeters {
+            weekly_pct: 2.3,
+            scoped_pct_of_weekly: 0.15,
+        };
+        let got = summed(split_week(&week, 0.5, Some(early), |_| None));
+        assert_eq!(got["claude-opus-5-5"], 500.0);
+    }
+
+    #[test]
+    fn fold_scales_a_partly_covered_week_and_adds_tokens() {
         let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc);
+        let week = ProductWeek {
+            start: at("2026-11-25T05:00:00Z"),
+            other_per_code: 0.5,
+            meters: None,
+        };
+        let mut p = ProductSpend::new(vec![week]);
+        let entry = |ts: &str| Entry {
+            ts: Some(at(ts)),
+            model: "claude-opus-5-5".into(),
+            cr_k: 100.0,
+            ..mk_entry("m", "r", 2000, false)
+        };
+        // $2 before the range, $2 inside it, one entry outside every read week.
+        p.add(&entry("2026-11-26T00:00:00Z"), 2.0, false);
+        p.add(&entry("2026-12-01T00:00:00Z"), 2.0, true);
+        p.add(&entry("2026-12-03T00:00:00Z"), 5.0, true);
+        let got = p.fold();
+        let opus = got["claude-opus-5-5"];
+        // Whole week: $4 × 0.5 = $2 of other products; half of it in range.
+        assert!((opus.cost - 1.0).abs() < 1e-9);
+        // Tokens follow the week's mix: $1 of $4 → a quarter of 2 × 100k cache read.
+        assert!((opus.cache_read - 50.0).abs() < 1e-9);
+        assert!((opus.out - 1.0).abs() < 1e-9);
+        // Nothing for the unread week, nothing outside the Claude provider.
+        assert_eq!(got.len(), 1);
+    }
+
+    #[test]
+    fn product_weeks_join_meters_by_week_start() {
         let share = |key: &str, percent| ProductShare {
             key: key.into(),
             percent,
         };
-        let mut weeks = WeekShares::new();
-        weeks.insert(
-            "2026-10-28T05:00:00+00:00".into(),
-            vec![share("claude_code", 50.0), share("chat", 50.0)],
+        let mut shares = WeekShares::new();
+        shares.insert(
+            "2026-11-25T05:00:00+00:00".into(),
+            vec![share("claude_code", 67.0), share("cowork", 33.0)],
         );
-        let weeks = week_ratios(&weeks);
-        assert_eq!(ratios_at(&weeks, at("2026-10-28T05:00:00Z")).len(), 1);
-        assert_eq!(ratios_at(&weeks, at("2026-11-04T04:59:59Z")).len(), 1);
-        assert!(ratios_at(&weeks, at("2026-11-04T05:00:00Z")).is_empty());
-        assert!(ratios_at(&weeks, at("2026-10-28T04:59:59Z")).is_empty());
+        shares.insert(
+            "2026-12-02T05:00:00+00:00".into(),
+            vec![share("claude_code", 100.0)],
+        );
+        let m = WeekMeters {
+            weekly_pct: 94.0,
+            scoped_pct_of_weekly: 50.0,
+        };
+        let meters = WeekMetersByStart::from([("2026-11-25T05:00:00+00:00".to_string(), m)]);
+        let weeks = product_weeks(&shares, &meters);
+        // A week with nothing but Claude Code adds nothing, so it isn't kept.
+        assert_eq!(weeks.len(), 1);
+        assert_eq!(weeks[0].meters, Some(m));
+        assert!((weeks[0].other_per_code - 33.0 / 67.0).abs() < 1e-12);
+    }
+
+    #[test]
+    #[ignore = "reads the real transcripts, price table and week files"]
+    fn smoke_ranges_with_products_real() {
+        // TC_TEST_REAL_INPUTS=1 cargo test --release smoke_ranges_with_products_real
+        //   -- --ignored --nocapture. All is live-only here (the store stays off).
+        assert!(test_reads_real_inputs(), "set TC_TEST_REAL_INPUTS=1");
+        crate::prices::load_cached();
+        for r in ["week", "all"] {
+            let u = compute_usage(r);
+            let mut rows: Vec<_> = u
+                .by_model
+                .iter()
+                .filter(|(m, _)| is_claude_model(m))
+                .map(|(m, x)| (m.clone(), x.cost.unwrap_or(0.0), x.cost_est.unwrap_or(0.0)))
+                .collect();
+            rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+            eprintln!(
+                "{r}: total ${:.2} (incl. ${:.2} est.) tokens {:.0}K\n  {rows:.2?}",
+                u.total_cost, u.total_cost_est, u.total_tokens
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "reads the real transcripts and week files"]
+    fn smoke_product_fold_real() {
+        // Per recorded week: Claude Code $ by tier, the old per-product total
+        // (Claude Code $ × other / code) and the new fold by model.
+        let weeks = load_product_weeks();
+        // The app's own price table (remote rates where known), as it runs.
+        crate::prices::load_cached();
+        let prices = crate::prices::current();
+        let scan = {
+            let mut cache = CLAUDE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            collect_claude(&list_jsonl_files(), prices.as_ref(), &mut cache)
+        };
+        let (deduped, _) =
+            finalize_claude(scan.entries, &scan.groups, Utc::now(), prices.as_deref());
+        for (i, w) in weeks.iter().enumerate() {
+            let mut one = ProductSpend::new(vec![w.clone()]);
+            for e in &deduped {
+                one.add(e, e.cost_k, true);
+            }
+            let code: f64 = one.by_week[0].values().map(|s| s.cost).sum();
+            let scoped: f64 = one.by_week[0]
+                .iter()
+                .filter(|(m, _)| is_scoped_model(m))
+                .map(|(_, s)| s.cost)
+                .sum();
+            eprintln!("  code scoped=${scoped:.2} unscoped=${:.2}", code - scoped);
+            let folded = one.fold();
+            let mut rows: Vec<_> = folded.iter().map(|(m, s)| (m.clone(), s.cost)).collect();
+            rows.sort_by(|a, b| b.1.total_cmp(&a.1));
+            eprintln!(
+                "week {i} {} meters={:?} code=${code:.2} old=${:.2} new=${:.2} {rows:.2?}",
+                w.start,
+                w.meters,
+                code * w.other_per_code,
+                folded.values().map(|s| s.cost).sum::<f64>(),
+            );
+        }
     }
 
     #[test]

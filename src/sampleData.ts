@@ -18,7 +18,6 @@ export function sampleUsage(r: Range, plan: PlanId): Usage {
     'gpt-5.5': { in: 84, out: 21, cacheWrite: 0, cacheRead: 1840 },
     'gpt-5.1-codex-max': { in: 46, out: 8, cacheWrite: 0, cacheRead: 620 },
     'codex-auto-review': { in: 24, out: 0.2, cacheWrite: 0, cacheRead: 6, priceSource: 'estimate' },
-    'claude-duet': { in: 0, out: 0, cacheWrite: 0, cacheRead: 0, cost: 0.9 },
   };
   const totalCost = Object.entries(byModel).reduce((s, [id, u]) => s + costForModel(id, u), 0);
   const totalTokens = Object.values(byModel).reduce(

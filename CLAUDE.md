@@ -1,6 +1,59 @@
 # CLAUDE.md — Token Counter project handoff
 
-_Last updated: 2026-11-24_
+_Last updated: 2026-12-02_
+
+## Chats, Cowork and Duet folded into the model rows (2026-12-02)
+
+User: a separate `claude-cowork` row hid that Cowork runs on Mythos and Opus,
+so a per-model reading ("how much Mythos this week") came out wrong. They
+asked to drop the product rows and put that spend into the model rows.
+
+- `usage.rs`, "Products without local logs": `ProductSpend` gathers, per
+  officially read week, Claude Code spend and tokens by model over the WHOLE
+  week (every Claude entry, not only those in range) plus the in-range part.
+  `fold()` splits each week's other-products spend by model (`split_week`) and
+  scales it by the in-range share of that week's Claude Code spend (a Month
+  that starts mid-week). Added to `by_model` after pricing: `cost`, `costEst`,
+  `totalCost`/`totalCostEst`, and tokens sized from that model's token mix in
+  the week (fallback: its mix over the whole scan), so the headline tokens
+  include them now. Still Week/Month/All only, never in the store or sparkline.
+- Without meters: other $ = Claude Code $ × (100 − code %) / code %, spread
+  over the week's models by their Claude Code spend. Same total as the old
+  rows to the cent (checked on every recorded week).
+- With meters and weekly ≥ 5%: quota in units of one unscoped API $. Claude
+  Code units = unscoped $ + 2.5 × scoped $; other units = code units × other /
+  code; the scoped tier's units = scoped % of the week ÷ weekly % × all units;
+  the other products' scoped units = that minus Claude Code's, clamped to
+  [0, other units]. Those units ÷ 2.5 go to the scoped models by Claude Code's
+  mix that week (fallback: the most recently used scoped model), the rest of
+  the units go as dollars to the unscoped models. `SCOPED_QUOTA_PER_DOLLAR =
+  2.5`: measured 2.6 on 10-21 (section below); the user reads the Ultra caps as
+  ~$800 of the tier for its half of the week and ~$2,000 of Opus for the rest.
+- Mythos counts against the Fable meter: in the week of 11-25 the meter was
+  full (50 of the week) while the other products' whole share was ~1,200 units
+  of the ~2,000 needed.
+- `claude_limits.rs` `parse_meters`: `seven_day.utilization_precise` (fallback
+  `utilization`, then the `weekly_all` row) and every model-scoped
+  `weekly_scoped` row of `limits[]` (`percent_precise`, fallback `percent`) ×
+  `weekly_scoped_shares[limit_index].allowance_percent_of_weekly` / 100. Carried
+  on `WeekBreakdown.meters` with `serde(skip)`, so `claude_quota.json` and the
+  sync payload don't change; `record_week_breakdown` keeps the latest reading
+  per week in app-data `week_meters.json` (keys as in `week_breakdowns.json`).
+  The ignored `smoke_scoped_fields_real` prints the endpoint's meter sections.
+- Backfill: the week of 11-25 ended before this build, so `week_meters.json`
+  was seeded by hand with weekly 94 / scoped 50 (its last readings: weekly 94%
+  at 23:51 ET, the Fable meter full). Earlier weeks have no meters and keep the
+  mix split.
+- That week on real data (app price table): Claude Code Mythos $366.34 and Opus
+  $1,529.76; Cowork (33%) was one $933.90 row, now Mythos +$410.29 and Opus
+  +$178.82 ($589.12). All-time drops by ~$345 once, at this build's first scan.
+- Tests: the mix rule, the 11-25 numbers, both clamps, fallback model, a week
+  partly in range with tokens, joining meters to weeks, three `parse_meters`
+  cases. Ignored `smoke_product_fold_real` prints old vs new per recorded week;
+  it loads the app's price table (the built-in fallback prices Mythos 5.2 at
+  $10/$50/$1 and doubles its cost).
+- Frontend: the demo snapshot and the browser sample have no product rows; the
+  token-less row handling stays for cached payloads from older builds.
 
 ## Background mode: sync without the window (2026-11-13)
 
@@ -370,7 +423,8 @@ families use `FAMILY_COLORS.other`, now Claude orange `#D97757` (was brown
 
 ## Chat, Cowork and Claude Duet estimates (2026-11-02)
 
-None of the three leaves a local transcript, and no endpoint gives their
+Superseded 2026-12-02: no product rows any more, see "folded into the model
+rows" at the top. None of the three leaves a local transcript, and no endpoint gives their
 tokens. `/api/oauth/usage` does return `seven_day_breakdown.rows`: each
 product's percentage of the week. `usage.rs` keeps the latest reading per week
 in app-data `week_breakdowns.json` and prices each Claude entry in that week:
@@ -951,4 +1005,4 @@ Committed and pushed to main 2026-10-19 (ff12299, b7a7eda, 85abb60).
   remains intact.
 - This repo is public. Keep personal paths, other private projects and travel
   details out of this file, commits and code.
-- Commit/push only when the user asks (last push: 2026-11-10).
+- Commit/push only when the user asks (last push: 2026-12-02).

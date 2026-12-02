@@ -54,6 +54,20 @@ pub struct ProductShare {
 pub struct WeekBreakdown {
     pub window_start: String,
     pub rows: Vec<ProductShare>,
+    /// The week's meters from the same read. Kept off the cached snapshot and
+    /// the sync payload: they move on every read; usage.rs stores them per week.
+    #[serde(skip)]
+    pub meters: Option<WeekMeters>,
+}
+
+/// The weekly meter and the model-scoped (Fable-tier) usage, both as a
+/// percentage of the whole weekly limit. Lets usage.rs tell how much of the
+/// unlogged products' share went to the scoped tier.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WeekMeters {
+    pub weekly_pct: f64,
+    pub scoped_pct_of_weekly: f64,
 }
 
 impl ClaudeQuota {
@@ -115,6 +129,51 @@ fn parse_breakdown(v: Option<&serde_json::Value>) -> Option<WeekBreakdown> {
                 })
             })
             .collect(),
+        meters: None,
+    })
+}
+
+/// `limits[]` rows carry `percent` (whole) and `percent_precise`; a
+/// `weekly_scoped` row with a model scope is a tier like Fable, as a share of
+/// its own allowance. `weekly_scoped_shares[].limit_index` points at that row
+/// and gives the allowance as a share of the week (50 on Max and Ultra).
+/// None when there is no weekly meter or no model-scoped row with an allowance.
+fn parse_meters(json: &serde_json::Value) -> Option<WeekMeters> {
+    let limits = json.get("limits")?.as_array()?;
+    let pct = |l: &serde_json::Value| {
+        l.get("percent_precise")
+            .and_then(|x| x.as_f64())
+            .or_else(|| l.get("percent")?.as_f64())
+    };
+    let kind = |l: &serde_json::Value, k: &str| l.get("kind").and_then(|x| x.as_str()) == Some(k);
+    let weekly_pct = json
+        .get("seven_day")
+        .and_then(|w| {
+            w.get("utilization_precise")
+                .and_then(|x| x.as_f64())
+                .or_else(|| w.get("utilization")?.as_f64())
+        })
+        .or_else(|| limits.iter().find(|l| kind(l, "weekly_all")).and_then(pct))?;
+    let shares = json.get("weekly_scoped_shares").and_then(|s| s.as_array());
+    let mut scoped = None;
+    for (i, l) in limits.iter().enumerate() {
+        let model_scoped = l
+            .get("scope")
+            .and_then(|s| s.get("model"))
+            .is_some_and(|m| !m.is_null());
+        if !kind(l, "weekly_scoped") || !model_scoped {
+            continue;
+        }
+        let allowance = shares?
+            .iter()
+            .find(|s| s.get("limit_index").and_then(|x| x.as_u64()) == Some(i as u64))?
+            .get("allowance_percent_of_weekly")?
+            .as_f64()?;
+        *scoped.get_or_insert(0.0) += pct(l)? * allowance / 100.0;
+    }
+    Some(WeekMeters {
+        weekly_pct,
+        scoped_pct_of_weekly: scoped?,
     })
 }
 
@@ -170,7 +229,10 @@ pub fn fetch() -> ClaudeQuota {
                 message: None,
                 fetched_at: chrono::Utc::now().to_rfc3339(),
                 subscription: token.subscription,
-                breakdown: parse_breakdown(json.get("seven_day_breakdown")),
+                breakdown: parse_breakdown(json.get("seven_day_breakdown")).map(|mut b| {
+                    b.meters = parse_meters(&json);
+                    b
+                }),
             }
         }
         Err(e) => {
@@ -320,6 +382,55 @@ mod tests {
         assert!(parse_breakdown(None).is_none());
     }
 
+    // Shape of a real 2026-12-02 read, trimmed to the meter sections.
+    const METERS_JSON: &str = r#"{
+        "seven_day":{"resets_at":"2026-12-09T05:00:00.577482+00:00","utilization":3.0,"utilization_precise":2.3},
+        "limits":[
+          {"group":"weekly","is_active":true,"kind":"weekly_all","percent":3,"percent_precise":2.3,"scope":null},
+          {"group":"weekly","is_active":false,"kind":"weekly_scoped","percent":1,"percent_precise":0.3,
+           "scope":{"model":{"display_name":"Fable","id":null},"surface":null}}],
+        "weekly_scoped_shares":[{"allowance_percent_of_weekly":50,"limit_index":1,"used_percent_of_weekly":0}]
+    }"#;
+
+    #[test]
+    fn parses_week_meters_with_precise_values() {
+        let json: serde_json::Value = serde_json::from_str(METERS_JSON).unwrap();
+        let m = parse_meters(&json).unwrap();
+        assert_eq!(m.weekly_pct, 2.3);
+        assert!((m.scoped_pct_of_weekly - 0.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn week_meters_fall_back_to_whole_percents() {
+        let json: serde_json::Value = serde_json::from_str(
+            r#"{"seven_day":{"utilization":94.0},
+                "limits":[{"kind":"weekly_all","percent":94},
+                          {"kind":"weekly_scoped","percent":100,"scope":{"model":{"display_name":"Fable"}}}],
+                "weekly_scoped_shares":[{"allowance_percent_of_weekly":50,"limit_index":1}]}"#,
+        )
+        .unwrap();
+        let m = parse_meters(&json).unwrap();
+        assert_eq!((m.weekly_pct, m.scoped_pct_of_weekly), (94.0, 50.0));
+    }
+
+    #[test]
+    fn week_meters_need_a_model_scoped_row_with_an_allowance() {
+        let surface_only: serde_json::Value = serde_json::from_str(
+            r#"{"seven_day":{"utilization":40.0},
+                "limits":[{"kind":"weekly_scoped","percent":30,"scope":{"model":null,"surface":{"display_name":"Cowork"}}}],
+                "weekly_scoped_shares":[{"allowance_percent_of_weekly":50,"limit_index":0}]}"#,
+        )
+        .unwrap();
+        assert!(parse_meters(&surface_only).is_none());
+        let no_share: serde_json::Value = serde_json::from_str(
+            r#"{"seven_day":{"utilization":40.0},
+                "limits":[{"kind":"weekly_scoped","percent":30,"scope":{"model":{"display_name":"Fable"}}}]}"#,
+        )
+        .unwrap();
+        assert!(parse_meters(&no_share).is_none());
+        assert!(parse_meters(&serde_json::json!({})).is_none());
+    }
+
     #[test]
     fn newest_sample_ignores_order_and_bad_rows() {
         let json: serde_json::Value = serde_json::from_str(
@@ -414,6 +525,30 @@ mod tests {
             q.fetched_at,
             q.weekly.and_then(|w| w.resets_at),
         );
+    }
+
+    #[test]
+    #[ignore = "reads the real macOS Keychain and Anthropic endpoint"]
+    fn smoke_scoped_fields_real() {
+        // Prints only meter sections (percentages, labels, timestamps), never the token.
+        let token = read_token().expect("token");
+        let json = fetch_json(&token.access).expect("usage");
+        for key in [
+            "seven_day",
+            "limits",
+            "weekly_scoped_shares",
+            "seven_day_breakdown",
+        ] {
+            eprintln!(
+                "{key}: {}",
+                json.get(key).unwrap_or(&serde_json::Value::Null)
+            );
+        }
+        let keys: Vec<&String> = json
+            .as_object()
+            .map(|o| o.keys().collect())
+            .unwrap_or_default();
+        eprintln!("top-level keys: {keys:?}");
     }
 
     #[test]

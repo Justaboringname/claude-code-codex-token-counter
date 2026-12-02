@@ -43,7 +43,7 @@ Claude Fable 5.2 发布之后，它多了两样东西：
 - **两家并排，一个计数器**：Claude Code 和 Codex 放在一起，按模型的进度条、双线走势图（橙色是 Claude，蓝色是 Codex）、合并的工具网格。
 - **按时间范围看花费**：Session / Today / Week / Month / All-time（Session 指两家里最近活跃的那个会话）。
 - **按模型汇总**：当前和历史的模型 ID 都有明确的 2026 年价格（GPT-5.6 的 Sol/Terra/Luna、GPT-5.4 的 Pro/mini/nano 各档分开计）；缓存命中的输入和未缓存的输入分开计价。
-- **Chat、Cowork 和 Claude Duet 的估算**：这三个产品不留本地日志，所以 Week、Month 和 All-time 用官方的每周用量占比（`seven_day_breakdown`）对照当周 Claude Code 的花费来估算；app 没读到过的那一周不计入。
+- **Chat、Cowork 和 Claude Duet 并进模型行**：这三个产品不留本地日志，所以 Week、Month 和 All-time 用官方的每周用量占比（`seven_day_breakdown`）对照当周 Claude Code 的花费来估算，并把结果加进对应的模型行，不再单独成行。读到了当周的周额度和 Fable 档读数时，按这两个读数把它们的份额拆给 Fable 档（Fable、Mythos）和 Opus；没读到时按 Claude Code 自己的模型比例分。app 没读到过的那一周不计入。
 - **最常用的工具调用**网格（Read、Edit、Bash、Grep……以及 Codex 的 Shell、Apply Patch、Plan），带调用次数。
 - **14 天走势图**：每天的花费，以及和昨天相比的变化。
 

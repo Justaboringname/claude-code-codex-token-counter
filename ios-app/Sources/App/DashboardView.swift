@@ -285,7 +285,7 @@ struct DashboardView: View {
                     .font(.system(size: 15))
                     .foregroundStyle(t.ink)
                     BarTrack(pct: m.sharePct, color: Color(hex: m.color), track: t.track).padding(.top, 6)
-                    // Chat, Cowork and Duet have a cost but no tokens: no line, and no gap for one.
+                    // A row without tokens (an older snapshot's Chat/Cowork/Duet): no line, and no gap for one.
                     if !m.detail.isEmpty {
                         HStack(spacing: 10) {
                             ForEach(m.detail, id: \.self) { Text($0) }

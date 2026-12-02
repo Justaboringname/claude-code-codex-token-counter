@@ -1203,7 +1203,7 @@ function ByModel({
                 fontVariantNumeric: 'tabular-nums',
               }}
             >
-              {/* Chat, Duet and Cowork have a cost but no tokens. */}
+              {/* A row without tokens (an older cached payload's Chat/Cowork/Duet) gets no token line. */}
               {m.usage.in + m.usage.out > 0 && (
                 <>
                   <span>in {fmtTokens(m.usage.in)}</span>
