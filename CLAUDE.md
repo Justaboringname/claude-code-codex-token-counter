@@ -1,6 +1,38 @@
 # CLAUDE.md — Token Counter project handoff
 
-_Last updated: 2026-12-02_
+_Last updated: 2026-12-07_
+
+## A finished week overwritten by a misfiled read (2026-12-07)
+
+Found while answering "why is Mythos only ~$740 this week" (the week figure
+itself was right: see the end of this section). Both week files held, under
+the key of the finished week of 11-25, a reading that could only come from
+the current week: meters 61.2 / 40.85 (that week ended at 94 / 50, the
+hand-seeded value) and shares 86/8/6 (it ended at 67 code / 33 Cowork). The
+current week was near 61% on 12-06, when `week_anchor` was also rewritten
+(18:34 ET), so most likely one endpoint read named the previous window in
+`window_started_at`. Not logged, so the response itself is unseen.
+`record_week_breakdown` trusted that field as given. Effect: the 11-25 week
+lost ~$625 of Chats/Cowork spend in Month/All and its Mythos fold fell from
+$410 to $159.
+
+- Fix: `breakdown_week_key` files a read only when the quota's `fetched_at`
+  lies inside the window it names (from 1 min before the snapped start to
+  start + 7 days). `record_week_breakdown` now takes `fetched_at`; a read
+  cached through a 429 keeps its original time, so the last read of a week
+  can still land just after the reset. Test:
+  `breakdown_is_filed_only_under_the_window_it_was_read_in`.
+- Data: after the new build was installed, the 11-25 entries were restored
+  to their final values (meters 94 / 50; shares 67 code, 0 chat, 33 Cowork,
+  0 other, as dumped in the 12-02 session); pre-restore copies are
+  `week_*.json.bak-20261207-pre-restore` in app-data.
+- The current week, for the record: Claude Code Mythos $592.55 and other
+  models $998.15, shares 87/8/5, meters 75.5 / 50 → Chats/Cowork fold
+  +$148.20, all of it Mythos, and it hits the clamp (the meter wants ~$755 at
+  2.5 per dollar). So the Mythos row (~$741) is a floor. The week works out to
+  ~$37.75 of Opus per weekly point against the $40 behind the user's
+  $800/$2,000 reading; 11-25 gave ~$38.8. Within the noise of whole-number
+  shares, the fixed 2.5 and Claude Code use that never reaches this Mac.
 
 ## Chats, Cowork and Duet folded into the model rows (2026-12-02)
 

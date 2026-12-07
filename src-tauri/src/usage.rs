@@ -1412,13 +1412,32 @@ fn load_json_at<T: serde::de::DeserializeOwned + Default>(p: &std::path::Path) -
         .unwrap_or_default()
 }
 
-pub fn record_week_breakdown(b: &WeekBreakdown) {
-    let Ok(start) = DateTime::parse_from_rfc3339(&b.window_start) else {
+/// The week a breakdown read belongs to (minute-snapped `window_started_at`,
+/// the key of both week files), or None when the read was not fetched inside
+/// that window. A read can only describe the window it was taken in; one that
+/// names a window already over (or not begun) when it was fetched is wrong.
+/// On 2026-12-06 such a read, carrying the current week's figures (weekly
+/// 61.2%, Fable meter 82%), was filed under the week before and replaced that
+/// finished week's final figures.
+fn breakdown_week_key(window_start: &str, fetched_at: &str) -> Option<String> {
+    let start = DateTime::parse_from_rfc3339(window_start)
+        .ok()?
+        .with_timezone(&Utc);
+    let fetched = DateTime::parse_from_rfc3339(fetched_at)
+        .ok()?
+        .with_timezone(&Utc);
+    // window_started_at jitters by a second or so.
+    let key = week_start_from_reset(start, start);
+    let inside = fetched >= key - Duration::minutes(1) && fetched < key + Duration::days(7);
+    inside.then(|| key.to_rfc3339())
+}
+
+/// Keeps the latest breakdown (and meters) per week. `fetched_at` is when the
+/// read came from the endpoint (a cached read keeps its original time).
+pub fn record_week_breakdown(b: &WeekBreakdown, fetched_at: &str) {
+    let Some(key) = breakdown_week_key(&b.window_start, fetched_at) else {
         return;
     };
-    let start = start.with_timezone(&Utc);
-    // window_started_at jitters by a second or so.
-    let key = week_start_from_reset(start, start).to_rfc3339();
     if let Some(p) = week_shares_path() {
         let mut weeks: WeekShares = load_json_at(&p);
         if weeks.get(&key) != Some(&b.rows) {
@@ -3238,6 +3257,35 @@ mod tests {
         assert!((opus.out - 1.0).abs() < 1e-9);
         // Nothing for the unread week, nothing outside the Claude provider.
         assert_eq!(got.len(), 1);
+    }
+
+    #[test]
+    fn breakdown_is_filed_only_under_the_window_it_was_read_in() {
+        let start = "2026-12-02T05:00:00.038817+00:00";
+        let key = Some("2026-12-02T05:00:00+00:00".to_string());
+        // Inside the window, from its first second to its last.
+        assert_eq!(
+            breakdown_week_key(start, "2026-12-02T05:00:00.5+00:00"),
+            key
+        );
+        assert_eq!(breakdown_week_key(start, "2026-12-09T04:59:59+00:00"), key);
+        // A read cached just before the reset still belongs to its week.
+        assert_eq!(
+            breakdown_week_key("2026-11-25T05:00:00.03+00:00", "2026-12-02T04:58:00+00:00"),
+            Some("2026-11-25T05:00:00+00:00".to_string())
+        );
+        // The 2026-12-06 read: the week before, fetched days after it ended.
+        assert_eq!(
+            breakdown_week_key("2026-11-25T05:00:00.03+00:00", "2026-12-06T18:34:00+00:00"),
+            None
+        );
+        // A window that has not begun, and unparseable times.
+        assert_eq!(
+            breakdown_week_key("2026-12-09T05:00:00+00:00", "2026-12-07T06:10:29+00:00"),
+            None
+        );
+        assert_eq!(breakdown_week_key("", "2026-12-07T06:10:29+00:00"), None);
+        assert_eq!(breakdown_week_key(start, "not a time"), None);
     }
 
     #[test]

@@ -276,7 +276,7 @@ pub(crate) fn claude_quota(force: bool) -> claude_limits::ClaudeQuota {
         claude_limits::fetch,
     );
     if let (true, Some(b)) = (quota.status == "ok", &quota.breakdown) {
-        usage::record_week_breakdown(b);
+        usage::record_week_breakdown(b, &quota.fetched_at);
     }
     claude_limits::with_desktop_sample(quota)
 }
