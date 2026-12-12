@@ -1,6 +1,75 @@
 # CLAUDE.md — Token Counter project handoff
 
-_Last updated: 2026-12-07_
+_Last updated: 2026-12-11_
+
+## macOS desktop widget (2026-12-11, `mac-widget/`)
+
+Asked for: the numbers on the desktop / in Notification Center instead of a
+window. A WidgetKit extension inside the Tauri app, fed locally.
+
+- `mac-widget/` (XcodeGen; project and `build/` gitignored): the extension
+  `TokenCounterWidget.appex` (bundle id `<app id>.widget`, macOS 26, Swift 6)
+  compiles `ios-app/Sources/Shared` in, so parsing, every number and the
+  small layout are the iPhone widget's. `Sources/MacWidgetView.swift` has the
+  medium layout (spend and sparkline left, top models right: the user asked
+  for models there instead of the Claude/Codex limit meters the iPhone medium
+  shows) and the large one (spend, sparkline, as many model rows as fit,
+  limits). Range is the widget's own setting (`RangeIntent`). Sizes the system
+  gave on a 5K display: 164×164, 344×164, 344×344.
+- Data: `sync.rs` hands every snapshot it builds for upload to
+  `widget.rs::feed`, which writes it (schema 1, plain JSON) to
+  `<app-data>/widget/snapshot.json`. No upload this minute (sync off, uploads
+  backing off): `widget_tick` builds one for the widget alone, only while a
+  widget is placed. A viewer Mac, a standby included, feeds the main Mac's
+  snapshot (`feed_widget_remote`: `tc_head`, then `tc_get` on a new version; a
+  version that could not be used is not fetched again). Only its parsing and
+  its version memo are unit-tested; it has never run against a real channel.
+  A process that does not hold `publisher.lock` feeds only when the file has
+  gone 90 s without a write (the holder is a build without the widget, e.g.
+  `tauri dev`).
+- The extension is sandboxed with one read-only exception for that folder
+  (`Widget.entitlements`); no network, no app group, no team id in the repo.
+  Checked with a CLI signed with the same entitlements: the snapshot reads,
+  `sync.json` and the store are denied, writing is denied. Inside the sandbox
+  the home directory is the container, so the path comes from `getpwuid`.
+- Redraw: WidgetCenter is Swift-only, so `Bridge/WidgetBridge.swift` is built
+  as `Contents/Frameworks/libTokenCounterWidgetBridge.dylib` and `widget.rs`
+  `dlopen`s it. No dylib (plain `tauri build`, `tauri dev`, Linux) → nothing is
+  written or called. The file is rewritten on every feed (its `generatedAt`
+  says the app is alive; the widget's "as of" mark comes from it), but a
+  reload is asked for only when the content hash moved, or after a gap of
+  10 min between two writes (the Mac slept; the widget may show "as of"). The
+  widget's own timeline asks for a refresh every 15 min as a fallback.
+- Build: `pnpm tauri build --bundles app`, then `scripts/build-mac-widget.sh`
+  (xcodebuild unsigned, swiftc for the dylib, embed, sign dylib → appex with
+  its entitlements → app). `… dmg` also makes a DMG; `… preview [dir] [file]
+  [range]` draws the three sizes, light and dark, into PNGs without WidgetKit
+  (how the layouts were checked). `tauri.conf.json` still targets `dmg` only,
+  hence `--bundles app`.
+- Seen working: `pluginkit` lists the extension, `chronod` receives its
+  descriptor (kind `TokenCounterUsage`), the extension process starts, the app
+  connects to WidgetCenter, the file is rewritten every minute with real
+  numbers. chronod's "purging instead because we shouldn't cache it" is logged
+  for other third-party widgets too.
+- On the desktop (the user placed a medium one; the gallery belongs to
+  Notification Center, which computer use may not touch): real numbers, and a
+  reload the app asks for is drawn ~70 ms later (`externalRequest …
+  immediate-budgeted-1`, then `Reload success` in chronod's log), one a minute
+  while the numbers move. chronod marks this Mac's tasks "budget exempt
+  reason: free" (a desktop on mains; Apple's battery widget reloads every
+  minute too). On a laptop on battery the budget may bite: reloads would then
+  be dropped silently and the widget would fall back to its 15-minute
+  timeline. Not throttled for that reason; revisit if it happens.
+  `tc_widget_count` is right: the log said "desktop widgets placed: 1" with
+  one placed (asked once at launch; `~/Library/Logs/Token Counter/`).
+  To check reloads later: `/usr/bin/log show --last 1h --predicate 'process
+  == "chronod" AND eventMessage CONTAINS "claudetokencounter" AND eventMessage
+  CONTAINS "record reload"'` should list one a minute while numbers move.
+- The gallery also lists "Tokens": the iPhone app's widget, shown by macOS
+  through the phone. Not a second Mac widget.
+- App backups do not belong in `src-tauri/target/` (a disk cleanup deleted
+  the folder, backups included, on 2026-12-11): use the Trash or a folder
+  outside the repo.
 
 ## A finished week overwritten by a misfiled read (2026-12-07)
 
@@ -1037,4 +1106,4 @@ Committed and pushed to main 2026-10-19 (ff12299, b7a7eda, 85abb60).
   remains intact.
 - This repo is public. Keep personal paths, other private projects and travel
   details out of this file, commits and code.
-- Commit/push only when the user asks (last push: 2026-12-02).
+- Commit/push only when the user asks (last push: 2026-12-11).

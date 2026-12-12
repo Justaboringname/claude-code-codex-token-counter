@@ -33,3 +33,7 @@ dist-web
 ios-app/*.xcodeproj
 ios-app/build/
 ios-app/Config/Local.xcconfig
+
+# macOS desktop widget (XcodeGen): generated project, builds
+mac-widget/*.xcodeproj
+mac-widget/build/

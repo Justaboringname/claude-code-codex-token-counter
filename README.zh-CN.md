@@ -60,6 +60,7 @@ Claude Fable 5.2 发布之后，它多了两样东西：
 - **窗口高度随内容变化**：`ResizeObserver` + `setSize`。
 - 可以从顶栏**拖动**，从任意边**调整大小**。
 - **原生 Liquid Glass 应用图标**（Icon Composer 的 `.icon`，在 macOS 26+ 上自动适配浅色 / 深色 / 透明 / 着色）。
+- **桌面小组件**（macOS 26+）：在桌面或通知中心显示花费、走势图、花费最多的几个模型和两条限额，有三种尺寸；数字一变 app 就请 macOS 重画（最多每分钟一次；什么时候画由 macOS 决定，用电池时可能更慢）。右键点已添加的小组件 → 编辑，可以选时间范围。见[构建](#构建)。
 - **云端同步 + 手机网页 app**（可选）：一台主 Mac 上传端到端加密的快照，其他 Mac 和 iPhone 主屏幕上的网页 app 显示同样的数字，见 [docs/SYNC.md](docs/SYNC.md)。
 
 ## 构建
@@ -68,6 +69,15 @@ Claude Fable 5.2 发布之后，它多了两样东西：
 pnpm install
 pnpm tauri build        # .app 和 .dmg 生成在 src-tauri/target/release/bundle/
 ```
+
+带桌面小组件一起构建（需要 Xcode 26+ 和 `brew install xcodegen`）：
+
+```bash
+pnpm tauri build --bundles app
+scripts/build-mac-widget.sh       # 构建小组件，放进 .app，再重新签名
+```
+
+如果给 app 签名，两条命令都要带上 `APPLE_SIGNING_IDENTITY`。把 app 放进 `/Applications` 并打开一次，然后右键点桌面 → 编辑小组件 → Token Counter。小组件读的是 app 在本机写的一份快照（`~/Library/Application Support/claude-code-token-counter/widget/`），它没有网络权限，不开同步也能用。
 
 开发时带热重载：
 

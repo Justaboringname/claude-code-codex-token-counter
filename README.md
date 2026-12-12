@@ -58,6 +58,7 @@ After Claude Fable 5.2 came out, it grew in two ways:
 - **Dynamic window height** via `ResizeObserver` + `setSize`.
 - **Draggable** from the top bar, **resizable** from any edge.
 - **Native Liquid Glass app icon** (Icon Composer `.icon`, adapts to Light / Dark / Clear / Tinted on macOS 26+).
+- **Desktop widget** (macOS 26+): spend, sparkline, top models and both limit meters on the desktop or in Notification Center, in three sizes, redrawn when a number changes (the app asks macOS at most once a minute; macOS decides when, and may space redraws out on battery). Right-click a placed widget → Edit to choose its range. See [Build](#build).
 - **Cloud sync + phone web app** (optional): one main Mac publishes an end-to-end encrypted snapshot; other Macs and an iPhone home-screen web app show the same numbers — see [docs/SYNC.md](docs/SYNC.md).
 
 ## Build
@@ -66,6 +67,15 @@ After Claude Fable 5.2 came out, it grew in two ways:
 pnpm install
 pnpm tauri build        # .app + .dmg land in src-tauri/target/release/bundle/
 ```
+
+With the desktop widget (needs Xcode 26+ and `brew install xcodegen`):
+
+```bash
+pnpm tauri build --bundles app
+scripts/build-mac-widget.sh       # builds the widget, embeds it in the .app, signs again
+```
+
+Set `APPLE_SIGNING_IDENTITY` for both commands if you sign the app. Move the app to `/Applications`, open it once, then right-click the desktop → Edit Widgets → Token Counter. The widget reads a snapshot the app writes on this Mac (`~/Library/Application Support/claude-code-token-counter/widget/`); it has no network access and works with sync off.
 
 For development with hot reload:
 

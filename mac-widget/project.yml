@@ -1,0 +1,43 @@
+# Token Counter's desktop widget for macOS (WidgetKit) — XcodeGen spec.
+# Built and embedded into the Tauri app by scripts/build-mac-widget.sh; the
+# generated .xcodeproj is not checked in.
+#
+# The extension is built unsigned here: the script signs it (sandbox
+# entitlements included) with the same identity as the app.
+name: TokenCounterWidget
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    # scripts/build-mac-widget.sh passes the app's own version and number.
+    MARKETING_VERSION: "0.3.1"
+    CURRENT_PROJECT_VERSION: "0.3.1"
+    DEAD_CODE_STRIPPING: YES
+targets:
+  TokenCounterWidget:
+    type: app-extension
+    platform: macOS
+    sources:
+      - path: Sources
+      # Snapshot parsing, the numbers on screen and the small/medium layouts
+      # are the iPhone widget's.
+      - path: ../ios-app/Sources/Shared
+    settings:
+      base:
+        # Must stay "<the app's bundle id>.<something>".
+        PRODUCT_BUNDLE_IDENTIFIER: com.anthropic.claudetokencounter.widget
+        PRODUCT_NAME: TokenCounterWidget
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Token Counter
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+schemes:
+  TokenCounterWidget:
+    build:
+      targets:
+        TokenCounterWidget: all

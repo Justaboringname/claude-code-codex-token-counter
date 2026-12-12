@@ -37,7 +37,6 @@ use tauri::Emitter;
 const CODE_PREFIX: &str = "tc1.";
 const ENVELOPE_VERSION: u8 = 1;
 const NONCE_LEN: usize = 12;
-#[cfg(test)]
 const TAG_LEN: usize = 16;
 const SNAPSHOT_SCHEMA: u32 = 1;
 /// The server rejects payloads over 2,000,000 characters.
@@ -61,6 +60,9 @@ const POLL: Duration = Duration::from_secs(5);
 const POLL_TIMEOUT: Duration = Duration::from_secs(10);
 // A standby that is only watching the main Mac, and any poll after a failure.
 const STANDBY_WATCH: Duration = Duration::from_secs(30);
+/// The widget's file untouched for this long: the process holding the
+/// publisher lock is not feeding it.
+const WIDGET_UNFED: Duration = Duration::from_secs(90);
 const POLL_RETRY: Duration = Duration::from_secs(30);
 // The main Mac polls every POLL; silent for this long, it is asleep or offline.
 const PRIMARY_ALIVE_SECS: f64 = 150.0;
@@ -225,7 +227,6 @@ pub fn seal(keys: &Keys, json: &[u8]) -> Result<String, String> {
     seal_raw(keys, &nonce, &gzip(json)?)
 }
 
-#[cfg(test)]
 #[derive(Debug, PartialEq)]
 enum OpenError {
     NotBase64,
@@ -235,7 +236,6 @@ enum OpenError {
     BadGzip,
 }
 
-#[cfg(test)]
 fn open_raw(keys: &Keys, payload: &str) -> Result<Vec<u8>, OpenError> {
     let bytes = STANDARD
         .decode(payload.trim())
@@ -259,8 +259,7 @@ fn open_raw(keys: &Keys, payload: &str) -> Result<Vec<u8>, OpenError> {
         .map_err(|_| OpenError::DecryptFailed)
 }
 
-/// Decrypt and gunzip (tests and the live round trip; viewers are TS).
-#[cfg(test)]
+/// Decrypt and gunzip (a viewer's desktop widget; the window's viewer is TS).
 fn open(keys: &Keys, payload: &str) -> Result<Vec<u8>, OpenError> {
     use std::io::Read as _;
     let gz = open_raw(keys, payload)?;
@@ -482,7 +481,12 @@ fn write_canonical(v: &Value, out: &mut String) {
 }
 
 fn content_hash(snapshot: &Snapshot) -> [u8; 32] {
-    let mut v = serde_json::to_value(snapshot).unwrap_or(Value::Null);
+    content_hash_of(serde_json::to_value(snapshot).unwrap_or(Value::Null))
+}
+
+/// `content_hash` of a snapshot that is already JSON (one downloaded from the
+/// main Mac).
+fn content_hash_of(mut v: Value) -> [u8; 32] {
     strip_volatile(&mut v);
     let mut canonical = String::new();
     write_canonical(&v, &mut canonical);
@@ -1135,10 +1139,10 @@ fn tc_request(pairing: &Pairing) -> Result<Value, RpcError> {
     rpc(pairing, "tc_request", &auth_body(&pairing.keys))
 }
 
-/// `tc_get`: head fields + "payload" (tests; viewers are TS).
-#[cfg(test)]
+/// `tc_get`: head fields + "payload" (a viewer's desktop widget; the window's
+/// viewer is TS).
 fn tc_get(pairing: &Pairing) -> Result<Value, RpcError> {
-    rpc(pairing, "tc_get", &auth_body(&pairing.keys))
+    rpc_within(pairing, "tc_get", &auth_body(&pairing.keys), POLL_TIMEOUT)
 }
 
 // ---------------------------------------------------------------------------
@@ -1180,7 +1184,11 @@ fn publish_cycle(forced: bool) -> Result<SyncStatus, String> {
     if load_config().uploader() != Uploader::None && !holds_publisher_lock() {
         return Err(ANOTHER_UPLOADER.into());
     }
-    publish_cycle_with(forced, load_config, live_snapshot)
+    publish_cycle_with(forced, load_config, |config| {
+        let snapshot = live_snapshot(config);
+        feed_widget(config, &snapshot);
+        snapshot
+    })
 }
 
 /// `publish_cycle` with the config and snapshot sources passed in (the live
@@ -1243,6 +1251,115 @@ fn publish_cycle_with(
             eprintln!("sync upload failed: {e}");
             Err(e)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Desktop widget (macOS; widget.rs writes the file and asks for the redraw)
+// ---------------------------------------------------------------------------
+
+/// This Mac's own numbers for its desktop widget. Not on a viewer: its widget
+/// shows what its window shows, the main Mac's snapshot (`feed_widget_remote`).
+fn feed_widget(config: &SyncConfig, snapshot: &Snapshot) {
+    if config.role() == Role::Viewer {
+        return;
+    }
+    if let Ok(json) = serde_json::to_vec(snapshot) {
+        crate::widget::feed(&json, content_hash(snapshot));
+    }
+}
+
+/// The main Mac's snapshot a viewer's widget was last given.
+#[derive(Debug, Default, PartialEq)]
+struct WidgetRemote {
+    channel: Option<String>,
+    version: Option<i64>,
+    /// A version that could not be used (not decryptable, not a snapshot, not
+    /// writable): not downloaded again until the server holds another.
+    failed: Option<i64>,
+}
+
+/// What a downloaded snapshot must be before the widget gets it: decrypted
+/// JSON with the two fields every reader requires. Returns it parsed.
+fn remote_snapshot(keys: &Keys, payload: &str) -> Option<(Vec<u8>, Value)> {
+    let json = open(keys, payload).ok()?;
+    if json.len() > crate::widget::MAX_SNAPSHOT_BYTES {
+        return None;
+    }
+    let value: Value = serde_json::from_slice(&json).ok()?;
+    let ok = value.get("schema").is_some_and(Value::is_number)
+        && value.get("usage").is_some_and(Value::is_object);
+    ok.then_some((json, value))
+}
+
+/// A viewer: hand the widget the main Mac's snapshot when the server holds a
+/// version it hasn't been given yet. Offline or refused: nothing is written,
+/// and the widget marks its numbers as old once they are.
+fn feed_widget_remote(config: &SyncConfig, mem: &mut WidgetRemote) {
+    let Some(Ok(pairing)) = config.pairing() else {
+        return;
+    };
+    let channel = &pairing.keys.channel;
+    if mem.channel.as_deref() != Some(channel.as_str()) {
+        *mem = WidgetRemote {
+            channel: Some(channel.clone()),
+            ..WidgetRemote::default()
+        };
+    }
+    let head = rpc_within(&pairing, "tc_head", &auth_body(&pairing.keys), POLL_TIMEOUT);
+    let Some(version) = head
+        .ok()
+        .and_then(|h| h.get("version").and_then(Value::as_i64))
+    else {
+        return;
+    };
+    if version == 0 || mem.version == Some(version) || mem.failed == Some(version) {
+        return;
+    }
+    // Offline or refused: try again next minute.
+    let Ok(got) = tc_get(&pairing) else {
+        return;
+    };
+    // The version that came with the payload (a newer upload may have landed
+    // between the two calls).
+    let version = got
+        .get("version")
+        .and_then(Value::as_i64)
+        .unwrap_or(version);
+    let fed = got
+        .get("payload")
+        .and_then(Value::as_str)
+        .and_then(|payload| remote_snapshot(&pairing.keys, payload))
+        .is_some_and(|(json, value)| crate::widget::feed(&json, content_hash_of(value)));
+    remember_remote(mem, version, fed);
+}
+
+/// A downloaded version reached the widget, or never will.
+fn remember_remote(mem: &mut WidgetRemote, version: i64, fed: bool) {
+    if fed {
+        mem.version = Some(version);
+        mem.failed = None;
+    } else {
+        mem.failed = Some(version);
+    }
+}
+
+/// The desktop widget's minute. A viewer's shows the main Mac's numbers.
+/// Otherwise it shows this Mac's, and an upload at or after `since` has
+/// already fed it; when there was none (sync off, uploads backing off while
+/// offline) a snapshot is built for it alone.
+fn widget_tick(config: &SyncConfig, remote: &mut WidgetRemote, since: Instant) {
+    if config.role() == Role::Viewer {
+        if crate::widget::wanted() {
+            feed_widget_remote(config, remote);
+        }
+        return;
+    }
+    // Back to a viewer later: its file then holds this Mac's numbers, so the
+    // version it had been given no longer says what the widget shows.
+    *remote = WidgetRemote::default();
+    if !crate::widget::fed_since(since) && crate::widget::wanted() {
+        feed_widget(config, &live_snapshot(config));
     }
 }
 
@@ -1374,10 +1491,15 @@ pub fn spawn_publisher(app: tauri::AppHandle) {
         .spawn(|| {
             // Resolve the scutil name here, not first under the status lock.
             default_device_name();
+            // Asked once here so the log says how many widgets are placed,
+            // whatever this Mac's role (an uploader never needs the answer).
+            let _ = crate::widget::wanted();
             let start = Instant::now();
             let mut next_publish = start + FIRST_TICK;
             let mut next_poll = start + POLL;
             let mut mem = PollMemory::default();
+            let mut widget_remote = WidgetRemote::default();
+            let mut next_widget = start + FIRST_TICK;
             loop {
                 let wait = next_publish
                     .min(next_poll)
@@ -1398,6 +1520,15 @@ pub fn spawn_publisher(app: tauri::AppHandle) {
                         // ANOTHER_UPLOADER from publish_cycle.)
                         next_poll = now + STANDBY_WATCH;
                         next_publish = next_publish.max(next_poll);
+                        // That process feeds the widget too, unless it is a
+                        // build without one (`tauri dev`): then nothing has
+                        // written the file lately, and this process does.
+                        if now >= next_widget {
+                            next_widget = now + TICK;
+                            if crate::widget::file_older_than(WIDGET_UNFED) {
+                                widget_tick(&config, &mut widget_remote, now);
+                            }
+                        }
                         return;
                     }
                     if uploader == Uploader::None {
@@ -1413,6 +1544,10 @@ pub fn spawn_publisher(app: tauri::AppHandle) {
                         uploader == Uploader::Primary || STANDBY_ACTIVE.load(Ordering::Relaxed);
                     if woken || (uploading && (force || due)) {
                         let _ = publish_cycle(force);
+                    }
+                    if due {
+                        next_widget = now + TICK;
+                        widget_tick(&config, &mut widget_remote, now);
                     }
                 }));
                 if outcome.is_err() {
@@ -1983,6 +2118,44 @@ mod tests {
     }
 
     // -- content hash ---------------------------------------------------------
+
+    #[test]
+    fn a_downloaded_snapshot_reaches_the_widget_with_the_uploaders_hash() {
+        let keys = derive_keys(&vec_secret());
+        let snapshot = sample_snapshot();
+        let json = serde_json::to_vec(&snapshot).unwrap();
+        let payload = seal(&keys, &json).unwrap();
+        // What a viewer downloads opens to the uploaded bytes, and hashes
+        // like the snapshot it was built from: the viewer's widget redraws
+        // exactly when the main Mac's would.
+        let (bytes, value) = remote_snapshot(&keys, &payload).expect("a valid snapshot");
+        assert_eq!(bytes, json);
+        assert_eq!(content_hash_of(value), content_hash(&snapshot));
+        // Not a snapshot, or not ours: nothing for the widget.
+        let sealed = |v: Value| seal(&keys, v.to_string().as_bytes()).unwrap();
+        assert!(remote_snapshot(&keys, &sealed(serde_json::json!({"schema": 1}))).is_none());
+        assert!(remote_snapshot(&keys, &sealed(serde_json::json!({"usage": {}}))).is_none());
+        assert!(remote_snapshot(&keys, &sealed(serde_json::json!([1, 2]))).is_none());
+        assert!(remote_snapshot(&keys, &seal(&keys, b"not json").unwrap()).is_none());
+        let other = derive_keys(&[7u8; 32]);
+        assert!(remote_snapshot(&other, &payload).is_none());
+        assert!(remote_snapshot(&keys, "not an envelope").is_none());
+    }
+
+    #[test]
+    fn a_remote_version_is_fetched_once_whether_or_not_it_was_usable() {
+        let mut mem = WidgetRemote::default();
+        // Unusable (wrong key, not a snapshot, not writable): remembered, so
+        // it is not downloaded every minute while the main Mac is away.
+        remember_remote(&mut mem, 7, false);
+        assert_eq!((mem.version, mem.failed), (None, Some(7)));
+        // The next upload works: that is what the widget shows now.
+        remember_remote(&mut mem, 8, true);
+        assert_eq!((mem.version, mem.failed), (Some(8), None));
+        // A later bad one does not forget what the widget shows.
+        remember_remote(&mut mem, 9, false);
+        assert_eq!((mem.version, mem.failed), (Some(8), Some(9)));
+    }
 
     #[test]
     fn content_hash_ignores_volatile_fields() {

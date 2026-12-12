@@ -6,6 +6,7 @@ mod codex_limits;
 mod prices;
 mod sync;
 mod usage;
+mod widget;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
